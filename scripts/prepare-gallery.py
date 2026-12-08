@@ -15,7 +15,9 @@ from PIL import Image, ImageOps
 
 def write_webp(source, destination, bounds, quality):
     with Image.open(source) as image:
-        image = ImageOps.exif_transpose(image).convert("RGB")
+        image = ImageOps.exif_transpose(image)
+        mode = "RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB"
+        image = image.convert(mode)
         image.thumbnail(bounds, Image.Resampling.LANCZOS)
         image.save(destination, "WEBP", quality=quality, method=5)
 
