@@ -42,6 +42,30 @@
       return instagram || facebook ? url.origin + url.pathname : null;
     } catch { return null; }
   };
+  function youtubeId(item) {
+    return item.approved === true && item.type === 'video' &&
+      typeof item.youtubeId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(item.youtubeId)
+      ? item.youtubeId : null;
+  }
+
+  function showYouTube(player, id, title) {
+    const button = document.createElement('button');
+    button.className = 'external-player-button';
+    button.type = 'button';
+    button.textContent = 'Naloži predvajalnik YouTube';
+    button.addEventListener('click', () => {
+      const iframe = document.createElement('iframe');
+      iframe.src = 'https://www.youtube-nocookie.com/embed/' + id;
+      iframe.title = title + ' – YouTube';
+      iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+      iframe.allow = 'encrypted-media; picture-in-picture; fullscreen';
+      iframe.allowFullscreen = true;
+      player.replaceChildren(iframe);
+      $('close-dialog').focus();
+    }, { once: true });
+    player.append(button);
+  }
+
   function card(item) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -57,7 +81,7 @@
     } else {
       const icon = document.createElement('span'); icon.className = 'fallback'; icon.textContent = item.type === 'video' ? '♫' : '▧'; poster.append(icon);
     }
-    if (item.type === 'video' && (getPath(item,'media') || socialLink(item))) { const play = document.createElement('span'); play.className='play'; play.textContent='▶'; play.setAttribute('aria-hidden','true'); poster.append(play); }
+    if (item.type === 'video' && (getPath(item,'media') || socialLink(item) || youtubeId(item))) { const play = document.createElement('span'); play.className='play'; play.textContent='▶'; play.setAttribute('aria-hidden','true'); poster.append(play); }
     const info = document.createElement('div'); info.className='info';
     const title = document.createElement('strong'); title.textContent = titleOf(item);
     const sub = document.createElement('small'); sub.textContent = (item.collection === 'website' ? 'DJ Arwenn' : item.year || 'Brez datuma') + (item.duration ? ' · ' + duration(item.duration) : '') + (item.duplicateOf ? ' · dvojnik #' + item.duplicateOf : '');
@@ -89,7 +113,10 @@
     player.replaceChildren(); $('dialog-title').textContent = titleOf(item);
     const asset = getPath(item,'media');
     const social = socialLink(item);
-    if (!asset && social) {
+    const youtube = youtubeId(item);
+    if (!asset && youtube) {
+      showYouTube(player, youtube, titleOf(item));
+    } else if (!asset && social) {
       const link = document.createElement('a');
       link.href = social; link.target = '_blank'; link.rel = 'noopener noreferrer';
       link.textContent = 'Odpri javni posnetek na družbenem omrežju ↗';
@@ -139,7 +166,7 @@
         .map(item => ({ ...item, collection: 'archive' }));
       state.items = [...websitePhotos, ...archive];
       state.assetBase = mediaBase(manifest.mediaBaseUrl);
-      const available = archive.filter(item => getPath(item,'media') || socialLink(item)).length;
+      const available = archive.filter(item => getPath(item,'media') || socialLink(item) || youtubeId(item)).length;
       $('gallery-notice').textContent = 'Spletna galerija: ' + websitePhotos.length + ' odobrenih fotografij. Instagram arhiv: ' + archive.length + ' zapisov, od tega ' + available + ' z odobrenim spletnim virom.';
       applyFilters();
     }).catch(() => {

@@ -62,3 +62,30 @@ Za zunanje gostovanje se uporabi `hosted: true` in HTTPS
 zunanji MP4 ali preverjena javna povezava do objave na Instagramu ali
 Facebooku. Pred odobritvijo preglej celoten posnetek in zvočno sled, vključno
 s prisotnostjo otrok, zasebnostjo in pravicami za spletno objavo.
+
+### Odobritev arhivskih fotografij
+
+Zasebni predogled izvozi odločitve v JSON. Izvoz in paket WebP
+obdrži zunaj javnega repozitorija. Pripravi mapo za pregled sprememb:
+
+```sh
+python3 scripts/stage-gallery-photos.py \
+  --decisions /zasebno/odlocitve.json \
+  --photos /zasebno/galerija/media \
+  --posters /zasebno/galerija/posters \
+  --output /zasebno/priprava-za-pr
+```
+
+Skripta v novo mapo zapiše samo izrecno potrjene fotografije in njihove
+sličice, posodobljen manifest in točne poti za Cloudflare. Obstoječe
+odobritve ohrani. Pred prenosom na razvojno vejo preglej spremembe
+manifesta in seznam datotek. Če je nov nastop še brez zapisa, mu najprej
+dodaj prost ID v popis in v manifest. Nato ga preglej v zasebnem okolju
+in pripravi njegove WebP različice po istih poteh.
+
+Za odobren YouTube vir uporabi `approved: true` in `youtubeId` s
+preverjeno enajstmestno oznako javnega ali nenavedenega videa. Stran
+naloži predvajalnik z `youtube-nocookie.com` šele po kliku obiskovalca.
+Pred uvedbo preveri dovoljenje za vdelavo, dejansko predvajanje in
+morebitne omejitve Content ID. Nenavedeni posnetki so dostopni vsem,
+ki dobijo povezavo, tudi če jo dobijo prek vdelave.
