@@ -20,3 +20,12 @@ assets/*
 !gallery.js
 !assets/gallery/
 !assets/gallery/*.webp
+!galerija.html
+!gallery/
+gallery/*
+!gallery/approved-photos.js
+!gallery/gallery.css
+!gallery/gallery.js
+!gallery/data/
+gallery/data/*
+!gallery/data/manifest.json

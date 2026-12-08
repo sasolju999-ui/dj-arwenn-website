@@ -4,21 +4,23 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Galerija nastopov | DJ Arwenn</title>
 <meta name="description" content="Video in foto utrinki nastopov DJ Arwenn skozi leta.">
-<link rel="canonical" href="https://djarwenn.pages.dev/galerija.html">
+<meta name="robots" content="noindex">
 <link rel="stylesheet" href="gallery/gallery.css">
+<script src="gallery/approved-photos.js" defer></script>
 <script src="gallery/gallery.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#galerija">Preskoči na galerijo</a>
 <header class="topbar"><a class="brand" href="/">DJ <em>ARWENN</em></a><nav aria-label="Navigacija"><a href="/">Domov</a><a href="/#kontakt">Rezervacije</a></nav></header>
 <main id="galerija">
-<section class="hero"><p class="eyebrow">DJ ARWENN / THE MOMENTS</p><h1>PRAVA ZABAVA.<br><em>PRAVI SPOMINI.</em></h1><p>Video in foto utrinki z nastopov. Celotni plesi, pristno vzdušje in dogodki skozi leta.</p><p class="notice" id="gallery-notice" role="status">Razvojna različica: posnetki še niso preneseni v spletno shrambo. Prikazan je popis arhiva.</p></section>
+<section class="hero"><p class="eyebrow">DJ ARWENN / THE MOMENTS</p><h1>PRAVA ZABAVA.<br><em>PRAVI SPOMINI.</em></h1><p>Video in foto utrinki z nastopov. Celotni plesi, pristno vzdušje in dogodki skozi leta.</p><p class="notice" id="gallery-notice" role="status">Odobrene fotografije so na voljo. Nalagam popis arhiva …</p></section>
 <section class="gallery" aria-labelledby="gallery-title">
 <div class="gallery-head"><h2 id="gallery-title">Utrinki z nastopov</h2><p id="result-count" aria-live="polite">Nalaganje kataloga ...</p></div>
 <div class="filters" role="group" aria-label="Filtri galerije">
+<label>Zbirka <select id="collection-filter"><option value="all">Vse zbirke</option><option value="website">Odobrene fotografije</option><option value="archive">Instagram arhiv</option></select></label>
 <label>Vrsta <select id="type-filter"><option value="all">Vse</option><option value="video">Videi</option><option value="image">Fotografije</option></select></label>
 <label>Leto <select id="year-filter"><option value="all">Vsa leta</option><option value="2026">2026</option><option value="2025">2025</option><option value="2024">2024</option><option value="2023">2023</option><option value="unknown">Brez datuma</option></select></label>
-<label>Iskanje <input id="query-filter" type="search" placeholder="ID posnetka, npr. 0346" autocomplete="off"></label>
+<label>Iskanje <input id="query-filter" type="search" placeholder="Naslov ali ID, npr. 0346" autocomplete="off"></label>
 </div>
 <div id="gallery-grid" class="grid"></div>
 <div class="paging"><button id="load-more" type="button" hidden>Prikaži več</button></div>

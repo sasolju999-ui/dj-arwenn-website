@@ -2,21 +2,35 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const state = { items: [], shown: 0, pageSize: 24, filtered: [], assetBase: '' };
-  const safeAsset = (value) => typeof value === 'string' && /^https:\/\/[a-z0-9.-]+\//i.test(value);
+  const websitePhotos = arwennApprovedPhotos.map(photo => ({
+    ...photo, id: 'foto-' + String(photo.n).padStart(2, '0'), type: 'image', collection: 'website'
+  }));
+  const state = { items: websitePhotos, shown: 0, pageSize: 24, filtered: [], assetBase: null };
   const label = item => item.type === 'video' ? 'Video' : 'Fotografija';
+  const titleOf = item => item.name || label(item) + ' #' + item.id;
+  const sourceNames = { reels:'Reels', posts:'Objava', stories:'Story' };
   const duration = s => Number.isFinite(s) && s > 0 ? Math.floor(s/60) + ':' + String(s%60).padStart(2,'0') : '';
-  // Explicit approval and exact local paths are required for pilot assets.
-  const getPath = (item, kind) => {
+
+  function mediaBase(value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === 'https:' && !url.username && !url.password &&
+          !url.search && !url.hash && url.pathname.endsWith('/')) return url;
+    } catch { /* No external media origin configured. */ }
+    return null;
+  }
+
+  function getPath(item, kind) {
+    if (item.collection === 'website') return kind === 'poster' ? item.thumb : item.image;
     if (item.approved !== true) return null;
     const value = kind === 'poster' ? item.posterPath : item.mediaPath;
-    const expected = 'gallery/' + (kind === 'poster' ? 'posters/' + item.id + '.webp' : 'media/' + item.id + (item.type === 'video' ? '.mp4' : '.webp'));
-    if (value === expected && (kind === 'poster' || item.type === 'image')) return value;
-    if (safeAsset(state.assetBase) && item.hosted === true) {
-      return state.assetBase + (kind === 'poster' ? 'posters/' + item.id + '.webp' : 'media/' + item.id + (item.type === 'video' ? '.mp4' : '.webp'));
-    }
+    const key = kind === 'poster' ? 'posters/' + item.id + '.webp'
+      : 'media/' + item.id + (item.type === 'video' ? '.mp4' : '.webp');
+    if (value !== 'gallery/' + key) return null;
+    if (item.hosted === true) return state.assetBase ? new URL(key, state.assetBase).href : null;
+    if (kind === 'poster' || item.type === 'image') return value;
     return null;
-  };
+  }
   const socialLink = item => {
     if (item.approved !== true || item.type !== 'video' || typeof item.socialUrl !== 'string') return null;
     try {
@@ -32,7 +46,7 @@
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'media-card';
-    button.setAttribute('aria-label', label(item) + ' številka ' + item.id + ', odpri');
+    button.setAttribute('aria-label', 'Odpri: ' + titleOf(item));
     const poster = document.createElement('div'); poster.className = 'poster';
     const imgPath = getPath(item, 'poster');
     if (imgPath) {
@@ -45,18 +59,20 @@
     }
     if (item.type === 'video' && (getPath(item,'media') || socialLink(item))) { const play = document.createElement('span'); play.className='play'; play.textContent='▶'; play.setAttribute('aria-hidden','true'); poster.append(play); }
     const info = document.createElement('div'); info.className='info';
-    const title = document.createElement('strong'); title.textContent = label(item) + ' #' + item.id;
-    const sub = document.createElement('small'); sub.textContent = (item.year || 'Brez datuma') + (item.duration ? ' · ' + duration(item.duration) : '') + (item.duplicateOf ? ' · dvojnik #' + item.duplicateOf : '');
+    const title = document.createElement('strong'); title.textContent = titleOf(item);
+    const sub = document.createElement('small'); sub.textContent = (item.collection === 'website' ? 'DJ Arwenn' : item.year || 'Brez datuma') + (item.duration ? ' · ' + duration(item.duration) : '') + (item.duplicateOf ? ' · dvojnik #' + item.duplicateOf : '');
     info.append(title,sub); button.append(poster,info);
     button.addEventListener('click',()=>openItem(item));
     return button;
   }
   function applyFilters() {
     const type = $('type-filter').value, year = $('year-filter').value;
+    const collection = $('collection-filter').value;
     const query = $('query-filter').value.trim().toLowerCase().replace('#','');
-    state.filtered = state.items.filter(item => (type === 'all' || type === item.type) &&
+    state.filtered = state.items.filter(item => (collection === 'all' || collection === item.collection) &&
+      (type === 'all' || type === item.type) &&
       (year === 'all' || (year === 'unknown' ? !item.year : String(item.year) === year)) &&
-      (!query || item.id.includes(query)));
+      (!query || item.id.includes(query) || item.name?.toLowerCase().includes(query)));
     state.shown=0; $('gallery-grid').replaceChildren(); addMore();
   }
   function addMore() {
@@ -70,7 +86,7 @@
   }
   function openItem(item) {
     const dlg = $('media-dialog'), player=$('media-player');
-    player.replaceChildren(); $('dialog-title').textContent = label(item) + ' #' + item.id;
+    player.replaceChildren(); $('dialog-title').textContent = titleOf(item);
     const asset = getPath(item,'media');
     const social = socialLink(item);
     if (!asset && social) {
@@ -86,16 +102,27 @@
     } else if (item.type === 'video') {
       const video=document.createElement('video');video.src=asset;video.controls=true;video.preload='none';video.playsInline=true;
       const poster=getPath(item,'poster');if(poster)video.poster=poster;
+      video.addEventListener('error', () => showMediaError(player, 'Videoposnetka trenutno ni mogoče predvajati.'), { once:true });
       player.append(video);
     } else {
-      const img=document.createElement('img');img.src=asset;img.alt='Fotografija z nastopa';player.append(img);
+      const img=document.createElement('img');img.alt=titleOf(item);
+      img.addEventListener('error', () => showMediaError(player, 'Fotografije trenutno ni mogoče naložiti.'), { once:true });
+      img.src=asset;player.append(img);
     }
-    $('dialog-note').textContent = (item.year || 'Datum ni znan') + ' · ' + (item.source === 'reels' ? 'Reels' : item.source === 'posts' ? 'Objava' : 'Story') + (item.duration ? ' · ' + duration(item.duration) : '');
+    $('dialog-note').textContent = item.collection === 'website' ? 'DJ Arwenn' :
+      (item.year || 'Datum ni znan') + ' · ' + (sourceNames[item.source] || 'Instagram') + (item.duration ? ' · ' + duration(item.duration) : '');
     dlg.showModal();
+  }
+  function showMediaError(player, message) {
+    const note = document.createElement('p');
+    note.setAttribute('role', 'status');
+    note.textContent = message;
+    player.replaceChildren(note);
   }
   function closeDialog() {
     const dlg=$('media-dialog');dlg.close();$('media-player').replaceChildren();
   }
+  $('collection-filter').addEventListener('change',applyFilters);
   $('type-filter').addEventListener('change',applyFilters);
   $('year-filter').addEventListener('change',applyFilters);
   $('query-filter').addEventListener('input',applyFilters);
@@ -103,16 +130,19 @@
   $('close-dialog').addEventListener('click',closeDialog);
   $('media-dialog').addEventListener('click',event=>{if(event.target===$('media-dialog'))closeDialog();});
   $('media-dialog').addEventListener('close',()=>{$('media-player').replaceChildren();});
-  fetch('gallery/data/manifest.json',{cache:'no-store'}).then(response => {if(!response.ok)throw Error('HTTP '+response.status);return response.json();})
+  applyFilters();
+  fetch('gallery/data/manifest.json').then(response => {if(!response.ok)throw Error('HTTP '+response.status);return response.json();})
     .then(manifest => {
       if (!manifest || !Array.isArray(manifest.items)) throw Error('Neveljaven katalog');
-      state.items = manifest.items.filter(item => item && /^\d{4}$/.test(String(item.id)) && ['video','image'].includes(item.type));
-      state.assetBase = safeAsset(manifest.mediaBaseUrl) ? manifest.mediaBaseUrl : '';
-      const available = state.items.filter(item => getPath(item,'media') || socialLink(item)).length;
-      $('gallery-notice').textContent = 'Razvojna različica: ' + available + ' od ' + state.items.length + ' zapisov ima odobren spletni vir. Ostali ostajajo v katalogu.';
+      const archive = manifest.items
+        .filter(item => item && typeof item.id === 'string' && /^\d{4}$/.test(item.id) && ['video','image'].includes(item.type))
+        .map(item => ({ ...item, collection: 'archive' }));
+      state.items = [...websitePhotos, ...archive];
+      state.assetBase = mediaBase(manifest.mediaBaseUrl);
+      const available = archive.filter(item => getPath(item,'media') || socialLink(item)).length;
+      $('gallery-notice').textContent = 'Spletna galerija: ' + websitePhotos.length + ' odobrenih fotografij. Instagram arhiv: ' + archive.length + ' zapisov, od tega ' + available + ' z odobrenim spletnim virom.';
       applyFilters();
-    }).catch(error => {
-      $('result-count').textContent = 'Kataloga trenutno ni mogoče naložiti.';
-      $('gallery-grid').textContent = 'Napaka pri nalaganju: ' + error.message;
+    }).catch(() => {
+      $('gallery-notice').textContent = 'Popisa Instagram arhiva trenutno ni mogoče naložiti. Odobrene fotografije so še vedno na voljo.';
     });
 })();
