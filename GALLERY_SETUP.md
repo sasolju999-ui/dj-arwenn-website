@@ -89,3 +89,63 @@ naloži predvajalnik z `youtube-nocookie.com` šele po kliku obiskovalca.
 Pred uvedbo preveri dovoljenje za vdelavo, dejansko predvajanje in
 morebitne omejitve Content ID. Nenavedeni posnetki so dostopni vsem,
 ki dobijo povezavo, tudi če jo dobijo prek vdelave.
+
+## Cloudinary Free – pilot in kvota
+
+Uporabi Free brez kartice in dodatkov. V nastavitvah nalaganja naj bodo
+varnostne kopije ter vhodne in samodejne pretvorbe izklopljene. V pilot
+naloži samo sintetični MP4 v izvirni obliki, z enoličnim public ID-jem
+`dj-arwenn/pilot/gallery-v1`. Zabeleži Free plan, kredite, shrambo,
+promet in pretvorbe neposredno pred nalaganjem, po nalaganju in po enem
+predvajanju. API in konzola se osvežujeta periodično. Če je sprememba
+pod natančnostjo prikaza, zabeleži razliko kot neizmerljivo na prikazu.
+
+Za odobren video na razvojni veji uporabi dokumentirani originalni MP4
+z ID-jem `dj-arwenn/media/<ID>`. V manifest vpiši `approved: true`,
+`cloudinary: {"cloud":"IME_OBLAKA","version":1234567890}` in po potrebi
+`posterPath: "gallery/posters/<ID>.webp"`. Različico prepiši iz izvirnega
+dostavnega URL-ja. URL predvajanja nima parametrov za pretvorbo. Galerija
+uporablja lokalne sličice, originalni video pa pripravi po odprtju
+kartice in nalaga ob kliku na predvajanje. Pilot ne potrebuje dostopa
+do kandidatov iz arhiva.
+
+`CLOUDINARY_URL` nastavi v zasebnem okolju ali upravljalniku skrivnosti.
+Za nadzor uporabi bralno dovoljenje, če ga račun podpira. Ključev in
+izpisa zasebne porabe ne kopiraj v repozitorij.
+
+```sh
+python3 scripts/cloudinary-gallery.py --snapshot /zasebno/pred-nalaganjem.json
+python3 scripts/cloudinary-gallery.py --state /zasebno/cloudinary-stanje.json
+```
+
+Razporejevalnik lahko drugi ukaz zažene na šest ur. Pri prehodu 70 %, 85 %
+ali 95 % izpis vsebuje novo opozorilo v polju `alerts`. Po padcu pod prag
+je opozorilo ob naslednjem prehodu spet aktivno. Pri 95 % ukaz z izhodom 2
+zahteva premor novih nalaganj. Spremljevalnik bere samo porabo in ne
+spreminja paketa ali obračunavanja. Obstoječa dostava ostane odvisna od
+omejitev Cloudinaryja. Meritev in opozorila zahtevajo aktiven Free račun.
+
+Na Windows lahko Task Scheduler vsakih šest ur zažene
+`powershell -NoProfile -File C:\pot\do\scripts\watch-cloudinary-gallery.ps1`
+v prijavljeni uporabniški seji. Ukaz prikaže namizno opozorilo samo
+ob novem prehodu praga. Na računalniku mora biti dostopen Pythonov
+zaganjalnik `py`, skrivnost pa mora biti na voljo samo zasebnemu procesu.
+
+
+## Novi nastopi
+
+1. Originale nastopa spravi v zasebno mapo.
+2. Enkrat poženi `scripts/prepare-gallery-event.py` z argumenti
+   `--source`, `--output`, `--month YYYYMM`, `--manifest` in
+   `--inventory`. Kot prvi zasebni popis uporabi `01_VSI_MEDIJI.csv`,
+   pozneje pa zadnji izvoženi `event-inventory-private.csv`. Za manifest
+   uporabi zadnji katalog. Za vsak nastop izberi novo izhodno mapo.
+3. Izhod vsebuje nove ID-je, oznake enakih SHA-256, večje slike in sličice
+   WebP, MP4 za predvajanje ter popis za zasebni pregled. Manifest doda
+   zapise s statusom nepotrjeno. Sanitizirani `manifest.json` je pripravljen
+   za pregled na razvojni veji v `gallery/data/manifest.json`. Izvorni popis
+   ostane zaseben, originali pa ostanejo v vhodni mapi.
+4. Preglej celotne posnetke, vidne goste in otroke ter zvok in dovoljenja.
+   Za potrjene ID-je uporabi pripravo fotografij iz tega dokumenta in
+   naloži samo potrjene MP4. Posodobi razvojni manifest po preverjanju
+   dostavnih URL-jev. Končna potrditev produkcije ostaja ločen korak.

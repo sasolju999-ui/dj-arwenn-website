@@ -8,7 +8,7 @@
   const state = { items: websitePhotos, shown: 0, pageSize: 24, filtered: [], assetBase: null };
   const label = item => item.type === 'video' ? 'Video' : 'Fotografija';
   const titleOf = item => item.name || label(item) + ' #' + item.id;
-  const sourceNames = { reels:'Reels', posts:'Objava', stories:'Story' };
+  const sourceNames = { reels:'Reels', posts:'Objava', stories:'Story', event:'DJ nastop' };
   const duration = s => Number.isFinite(s) && s > 0 ? Math.floor(s/60) + ':' + String(s%60).padStart(2,'0') : '';
 
   function mediaBase(value) {
@@ -20,13 +20,28 @@
     return null;
   }
 
+  function cloudinaryVideo(item) {
+    if (item.approved !== true || item.type !== 'video') return null;
+    const source = item.cloudinary;
+    if (!source || typeof source.cloud !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(source.cloud) ||
+        !Number.isSafeInteger(source.version) || source.version <= 0 ||
+        typeof item.id !== 'string' || !/^\d{4}$/.test(item.id)) return null;
+    return 'https://res.cloudinary.com/' + source.cloud + '/video/upload/v' +
+      source.version + '/dj-arwenn/media/' + item.id + '.mp4';
+  }
+
   function getPath(item, kind) {
     if (item.collection === 'website') return kind === 'poster' ? item.thumb : item.image;
     if (item.approved !== true) return null;
+    if (kind === 'media') {
+      const originalVideo = cloudinaryVideo(item);
+      if (originalVideo) return originalVideo;
+    }
     const value = kind === 'poster' ? item.posterPath : item.mediaPath;
     const key = kind === 'poster' ? 'posters/' + item.id + '.webp'
       : 'media/' + item.id + (item.type === 'video' ? '.mp4' : '.webp');
     if (value !== 'gallery/' + key) return null;
+    if (kind === 'poster' && cloudinaryVideo(item)) return value;
     if (item.hosted === true) return state.assetBase ? new URL(key, state.assetBase).href : null;
     if (kind === 'poster' || item.type === 'image') return value;
     return null;
