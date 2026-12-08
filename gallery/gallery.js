@@ -1,15 +1,32 @@
-/* DJ ARWENN / Gallery v1: metadata-first, no media downloads until R2 is connected. */
+/* DJ ARWENN / Gallery v1: per-item approved media, independent of hosting provider. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
   const state = { items: [], shown: 0, pageSize: 24, filtered: [], assetBase: '' };
-  const cleanId = value => String(value || '').replace(/[^0-9]/g, '').padStart(4, '0').slice(-4);
   const safeAsset = (value) => typeof value === 'string' && /^https:\/\/[a-z0-9.-]+\//i.test(value);
   const label = item => item.type === 'video' ? 'Video' : 'Fotografija';
   const duration = s => Number.isFinite(s) && s > 0 ? Math.floor(s/60) + ':' + String(s%60).padStart(2,'0') : '';
+  // Explicit approval and exact local paths are required for pilot assets.
   const getPath = (item, kind) => {
-    if (!safeAsset(state.assetBase)) return null;
-    return state.assetBase + (kind === 'poster' ? 'posters/' + item.id + '.webp' : 'media/' + item.id + (item.type === 'video' ? '.mp4' : '.webp'));
+    if (item.approved !== true) return null;
+    const value = kind === 'poster' ? item.posterPath : item.mediaPath;
+    const expected = 'gallery/' + (kind === 'poster' ? 'posters/' + item.id + '.webp' : 'media/' + item.id + (item.type === 'video' ? '.mp4' : '.webp'));
+    if (value === expected && (kind === 'poster' || item.type === 'image')) return value;
+    if (safeAsset(state.assetBase) && item.hosted === true) {
+      return state.assetBase + (kind === 'poster' ? 'posters/' + item.id + '.webp' : 'media/' + item.id + (item.type === 'video' ? '.mp4' : '.webp'));
+    }
+    return null;
+  };
+  const socialLink = item => {
+    if (item.approved !== true || item.type !== 'video' || typeof item.socialUrl !== 'string') return null;
+    try {
+      const url = new URL(item.socialUrl);
+      if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+      const host = url.hostname.toLowerCase();
+      const instagram = ['instagram.com','www.instagram.com'].includes(host) && /^\/(reel|p)\/[A-Za-z0-9_-]+\/?$/.test(url.pathname);
+      const facebook = ['facebook.com','www.facebook.com'].includes(host) && /^\/(reel\/[0-9]+|[A-Za-z0-9._-]+\/videos\/[0-9]+)\/?$/.test(url.pathname);
+      return instagram || facebook ? url.origin + url.pathname : null;
+    } catch { return null; }
   };
   function card(item) {
     const button = document.createElement('button');
@@ -26,7 +43,7 @@
     } else {
       const icon = document.createElement('span'); icon.className = 'fallback'; icon.textContent = item.type === 'video' ? '♫' : '▧'; poster.append(icon);
     }
-    if (item.type === 'video') { const play = document.createElement('span'); play.className='play'; play.textContent='▶'; play.setAttribute('aria-hidden','true'); poster.append(play); }
+    if (item.type === 'video' && (getPath(item,'media') || socialLink(item))) { const play = document.createElement('span'); play.className='play'; play.textContent='▶'; play.setAttribute('aria-hidden','true'); poster.append(play); }
     const info = document.createElement('div'); info.className='info';
     const title = document.createElement('strong'); title.textContent = label(item) + ' #' + item.id;
     const sub = document.createElement('small'); sub.textContent = (item.year || 'Brez datuma') + (item.duration ? ' · ' + duration(item.duration) : '') + (item.duplicateOf ? ' · dvojnik #' + item.duplicateOf : '');
@@ -55,9 +72,16 @@
     const dlg = $('media-dialog'), player=$('media-player');
     player.replaceChildren(); $('dialog-title').textContent = label(item) + ' #' + item.id;
     const asset = getPath(item,'media');
-    if (!asset) {
+    const social = socialLink(item);
+    if (!asset && social) {
+      const link = document.createElement('a');
+      link.href = social; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      link.textContent = 'Odpri javni posnetek na družbenem omrežju ↗';
+      link.style.cssText = 'color:#fff;padding:24px;text-decoration:underline';
+      player.append(link);
+    } else if (!asset) {
       const p=document.createElement('p');
-      p.textContent='Predogled bo na voljo, ko bodo spletne različice izvirnih medijev varno prenesene v R2.';
+      p.textContent='Ta arhivski zapis še nima odobrene spletne različice.';
       p.style.padding='28px';player.append(p);
     } else if (item.type === 'video') {
       const video=document.createElement('video');video.src=asset;video.controls=true;video.preload='none';video.playsInline=true;
@@ -84,7 +108,8 @@
       if (!manifest || !Array.isArray(manifest.items)) throw Error('Neveljaven katalog');
       state.items = manifest.items.filter(item => item && /^\d{4}$/.test(String(item.id)) && ['video','image'].includes(item.type));
       state.assetBase = safeAsset(manifest.mediaBaseUrl) ? manifest.mediaBaseUrl : '';
-      $('gallery-notice').hidden=!!state.assetBase;
+      const available = state.items.filter(item => getPath(item,'media') || socialLink(item)).length;
+      $('gallery-notice').textContent = 'Razvojna različica: ' + available + ' od ' + state.items.length + ' zapisov ima odobren spletni vir. Ostali ostajajo v katalogu.';
       applyFilters();
     }).catch(error => {
       $('result-count').textContent = 'Kataloga trenutno ni mogoče naložiti.';
