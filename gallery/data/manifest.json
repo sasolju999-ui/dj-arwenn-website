@@ -1371,7 +1371,7 @@
       "orientation": "portrait",
       "hasAudio": true,
       "quality": null,
-      "duplicateOf": null
+      "duplicateOf": "0113"
     },
     {
       "id": "0115",
@@ -1791,7 +1791,7 @@
       "orientation": "square",
       "hasAudio": null,
       "quality": null,
-      "duplicateOf": null
+      "duplicateOf": "0146"
     },
     {
       "id": "0150",
@@ -1911,7 +1911,7 @@
       "orientation": "portrait",
       "hasAudio": null,
       "quality": null,
-      "duplicateOf": null
+      "duplicateOf": "0154"
     },
     {
       "id": "0160",
