@@ -9,7 +9,13 @@ export function parseUsage(data) {
   const { usage, limit } = data?.credits ?? {};
   if (!["free", "free plan"].includes(String(data?.plan).trim().toLowerCase()) ||
       limit !== 25 || !Number.isFinite(usage) || usage < 0) throw new Error("invalid_usage");
-  return { percent: usage * 100 / limit, credits: usage, limit, providerUpdated: data.last_updated ?? null };
+  const breakdown = {};
+  for (const key of ["storage", "bandwidth", "transformations", "resources", "derived_resources"]) {
+    const value = typeof data[key] === "object" ? data[key]?.usage : data[key];
+    if (Number.isFinite(value) && value >= 0) breakdown[key] = value;
+  }
+  return { percent: usage * 100 / limit, credits: usage, limit, breakdown,
+    providerUpdated: data.last_updated ?? null };
 }
 
 export function recordUsage(previous, sample, now, newId = () => crypto.randomUUID()) {
@@ -110,14 +116,15 @@ export class GalleryQuota {
       if (!await sendNotice(this.env, notice)) break;
       await this.change(state => ({ ...state, pending: state.pending.filter(item => item.id !== notice.id) }));
     }
+    return (await this.load()).available;
   }
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === "/check" && request.method === "POST") {
       this.poll ??= this.refresh().finally(() => { this.poll = null; });
-      await this.poll;
-      return json({ ok: true });
+      const available = await this.poll;
+      return json({ ok: available }, available ? 200 : 503);
     }
     if (path === "/status" && request.method === "GET") {
       return json({ playbackAllowed: permissions(await this.load(), Date.now()).playbackAllowed });

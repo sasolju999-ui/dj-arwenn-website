@@ -57,3 +57,53 @@ test("public status discloses only playback and admin requires the token", async
   assert.deepEqual(await (await worker.fetch(request("status"), env)).json(), { playbackAllowed: true });
   assert.equal((await (await worker.fetch(request("admin", token), env)).json()).uploadsAllowed, false);
 });
+
+test("hourly check records one threshold notice and fails closed when provider read fails", async t => {
+  const values = new Map();
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    transaction: fn => fn(storage)
+  };
+  const notices = [];
+  let providerCalls = 0;
+  let providerUnavailable = false;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url === "https://api.cloudinary.com/v1_1/example/usage") {
+      providerCalls++;
+      assert.equal(options.headers.Authorization, "Basic " + btoa("test-key:test-secret"));
+      assert.equal(options.redirect, "error");
+      if (providerUnavailable) return Response.json({}, { status: 503 });
+      return Response.json({
+        plan: "Free", credits: { usage: 18, limit: 25 }, storage: { usage: 123 },
+        bandwidth: { usage: 456 }, transformations: { usage: 0 }
+      });
+    }
+    assert.equal(url, "https://script.google.com/macros/s/fixture/exec");
+    const notice = JSON.parse(options.body);
+    notices.push(notice);
+    return Response.json({ ok: true, id: notice.id });
+  });
+  const instance = new GalleryQuota({ storage }, {
+    CLOUDINARY_CLOUD_NAME: "example",
+    CLOUDINARY_API_KEY: "test-key",
+    CLOUDINARY_API_SECRET: "test-secret",
+    GALLERY_MAIL_URL: "https://script.google.com/macros/s/fixture/exec",
+    GALLERY_MAIL_TOKEN: "mock".repeat(8)
+  });
+  const check = () => instance.fetch(new Request("https://quota.internal/check", { method: "POST" }));
+  const admin = () => instance.fetch(new Request("https://quota.internal/admin")).then(r => r.json());
+  const simultaneous = await Promise.all([check(), check()]);
+  assert.deepEqual(simultaneous.map(result => result.status), [200, 200]);
+  assert.equal(providerCalls, 1);
+  assert.deepEqual(notices.map(item => item.threshold), [70]);
+  await check();
+  assert.equal(notices.length, 1);
+  assert.deepEqual((await admin()).sample.breakdown, { storage: 123, bandwidth: 456, transformations: 0 });
+  assert.equal((await admin()).pendingNotices, 0);
+
+  providerUnavailable = true;
+  assert.equal((await check()).status, 503);
+  assert.equal((await admin()).uploadsAllowed, false);
+  assert.equal((await admin()).playbackAllowed, false);
+});
