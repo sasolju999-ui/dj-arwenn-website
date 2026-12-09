@@ -1,0 +1,15 @@
+{
+  "name": "dj-arwenn-gallery-preview",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-03",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "services": [
+    { "binding": "GALLERY_QUOTA", "service": "dj-arwenn-gallery-quota-preview" }
+  ]
+}

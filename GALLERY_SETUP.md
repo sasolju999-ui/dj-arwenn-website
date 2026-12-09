@@ -109,28 +109,61 @@ uporablja lokalne sličice, originalni video pa pripravi po odprtju
 kartice in nalaga ob kliku na predvajanje. Pilot ne potrebuje dostopa
 do kandidatov iz arhiva.
 
-`CLOUDINARY_URL` nastavi v zasebnem okolju ali upravljalniku skrivnosti.
-Za nadzor uporabi bralno dovoljenje, če ga račun podpira. Ključev in
-izpisa zasebne porabe ne kopiraj v repozitorij.
+### Razvojni Worker za kvoto
+
+`integrations/gallery-quota/wrangler.jsonc` določa ločen Worker z urnim
+cron sprožilcem in stanjem v SQLite Durable Object na Workers Free.
+`wrangler.gallery-preview.jsonc` predstavlja ločen razvojni Worker za
+galerijo. Nima povezave s produkcijskim D1 ali rezervacijskimi integracijami.
+Za celovit razvojni test rezervacij je potrebna ločena testna baza.
+
+V Worker za kvoto zasebno dodaj `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`,
+`CLOUDINARY_API_SECRET` in neodvisni naključni `GALLERY_ADMIN_TOKEN`. Za
+Gmail namesti ločeno spletno aplikacijo Apps Script iz
+`integrations/gallery-quota/mail.gs` v izbranem Google računu.
+`GALLERY_RECIPIENT` in naključni `GALLERY_MAIL_TOKEN` shrani v Script
+Properties. V Worker secrets dodaj URL namestitve kot `GALLERY_MAIL_URL` in
+isti `GALLERY_MAIL_TOKEN`. Testna aplikacija ima enega vnaprej nastavljenega
+prejemnika in lastno skrivnost. Produkcijski obrazec uporablja svoj obstoječi
+Gmail most. Skrivnosti vnesi v nadzorni plošči ali prek `wrangler secret put`.
+
+- `GET /admin` vrne urejeno meritev, dovoljenja in število čakajočih obvestil.
+- `POST /check` sproži preverjanje pred urnim rokom. `POST /resume` po sveži
+  meritvi ročno sprosti vsak ukrep, katerega prag ni več dosežen.
+- Vsi trije postopki zahtevajo glavo `Authorization: Bearer` z zasebno
+  skrivnostjo. `GET /status` vrne samo dovoljenje za predvajanje.
+- Pri 70 % se pošlje opozorilo, pri 85 % se ustavi nadzorovani uvoz in pri
+  95 % predvajanje v galeriji. Napaka pri meritvi ali vzorec, starejši od
+  dveh ur, začasno zapre obe poti. Cloudinary meri na ravni računa in podatke
+  osvežuje z zamikom. Urna kontrola ne postavlja zgornje meje porabe.
+- Ko poraba pade pod določen prag, se opozorilo lahko ob ponovnem dvigu
+  znova sproži. En ID se v mostu obdela največ enkrat. Če se Apps Script
+  prekine med zapisom ID-ja in dostavo, je možno zgrešeno sporočilo. Izpis
+  zasebnega `GET /admin` je namenjen preverjanju stanja.
+- Worker bere podatke in ne kliče obračunskih API-jev. Nastavitve plačil
+  v Cloudinaryju se upravljajo ločeno.
+
+Za razvojni Worker galerije zasebno nastavi
+`GALLERY_CLOUDINARY_CLOUD_NAME` in `GALLERY_CLOUDINARY_SIGNING_SECRET`.
+Za novo dostavo uporabi `type=authenticated` in manifestno polje
+`cloudinary.delivery: "authenticated"`. Galerija uporablja lokalno
+sličico. Brskalnik zahteva izvirni MP4 šele pri predvajanju, Worker
+preveri kvoto in odobritev ter izda podpisano preusmeritev brez pretvorbe.
+
+Prag 95 % ustavi izdajanje novih podpisanih povezav. Že izdano povezavo
+je mogoče deliti in ponovno uporabiti, povezava do starega javnega
+`upload` videa pa lahko še naprej deluje. Če je potreben poseg na
+ponudniku, je mogoče odobreni video preimenovati ali spremeniti vrsto
+dostave z invalidacijo CDN in uskladiti manifest. Invalidacija potrebuje
+čas in ne more preklicati že prenesenih kopij. Časovno podpisani prenosi
+mimo CDN povečajo porabo pasovne širine, podpisovanje s CDN žetoni pa
+je namenjeno višjim paketom.
+
+Lokalni simulirani preskusi:
 
 ```sh
-python3 scripts/cloudinary-gallery.py --snapshot /zasebno/pred-nalaganjem.json
-python3 scripts/cloudinary-gallery.py --state /zasebno/cloudinary-stanje.json
+node --test integrations/gallery-quota/worker.test.mjs
 ```
-
-Razporejevalnik lahko drugi ukaz zažene na šest ur. Pri prehodu 70 %, 85 %
-ali 95 % izpis vsebuje novo opozorilo v polju `alerts`. Po padcu pod prag
-je opozorilo ob naslednjem prehodu spet aktivno. Pri 95 % ukaz z izhodom 2
-zahteva premor novih nalaganj. Spremljevalnik bere samo porabo in ne
-spreminja paketa ali obračunavanja. Obstoječa dostava ostane odvisna od
-omejitev Cloudinaryja. Meritev in opozorila zahtevajo aktiven Free račun.
-
-Na Windows lahko Task Scheduler vsakih šest ur zažene
-`powershell -NoProfile -File C:\pot\do\scripts\watch-cloudinary-gallery.ps1`
-v prijavljeni uporabniški seji. Ukaz prikaže namizno opozorilo samo
-ob novem prehodu praga. Na računalniku mora biti dostopen Pythonov
-zaganjalnik `py`, skrivnost pa mora biti na voljo samo zasebnemu procesu.
-
 
 ## Novi nastopi
 
@@ -146,6 +179,13 @@ zaganjalnik `py`, skrivnost pa mora biti na voljo samo zasebnemu procesu.
    za pregled na razvojni veji v `gallery/data/manifest.json`. Izvorni popis
    ostane zaseben, originali pa ostanejo v vhodni mapi.
 4. Preglej celotne posnetke, vidne goste in otroke ter zvok in dovoljenja.
-   Za potrjene ID-je uporabi pripravo fotografij iz tega dokumenta in
-   naloži samo potrjene MP4. Posodobi razvojni manifest po preverjanju
-   dostavnih URL-jev. Končna potrditev produkcije ostaja ločen korak.
+   V zasebnem mobilnem pregledovalniku potrdi posamezne medije (ali izbor
+   v prednostnem pogledu) in izvozi odločitve.
+5. Po uvozu manifesta novih kandidatov na razvojno vejo uporabi
+   `scripts/stage-gallery-approved.py --decisions ... --media ... --posters ... --output ...`.
+   Privzeto pripravi WebP in preveri videe. Dvojniki ostanejo v zasebnem
+   arhivu. `--upload-videos` uporabi šele po odobritvi videov in po
+   zagonu zasebnega nadzora kvote. Skripta preveri kvoto pred vsakim
+   novim videom, uporabi stabilne ID-je in onemogoči prepisovanje.
+   Na razvojno vejo prenesi samo izrecno potrjene datoteke in preverjene
+   spremembe manifesta. Končna potrditev produkcije je ločen korak.

@@ -26,6 +26,7 @@
     if (!source || typeof source.cloud !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(source.cloud) ||
         !Number.isSafeInteger(source.version) || source.version <= 0 ||
         typeof item.id !== 'string' || !/^\d{4}$/.test(item.id)) return null;
+    if (source.delivery === 'authenticated') return '/api/gallery/video/' + item.id;
     return 'https://res.cloudinary.com/' + source.cloud + '/video/upload/v' +
       source.version + '/dj-arwenn/media/' + item.id + '.mp4';
   }
@@ -123,12 +124,34 @@
     $('result-count').textContent = 'Prikazanih ' + state.shown + ' od ' + state.filtered.length + ' zapisov';
     if (!state.filtered.length) { const p=document.createElement('p');p.textContent='Ni najdenih zapisov.';$('gallery-grid').append(p); }
   }
-  function openItem(item) {
+  async function openItem(item) {
     const dlg = $('media-dialog'), player=$('media-player');
     player.replaceChildren(); $('dialog-title').textContent = titleOf(item);
     const asset = getPath(item,'media');
     const social = socialLink(item);
     const youtube = youtubeId(item);
+    $('dialog-note').textContent = item.collection === 'website' ? 'DJ Arwenn' :
+      (item.year || 'Datum ni znan') + ' · ' + (sourceNames[item.source] || 'Instagram') + (item.duration ? ' · ' + duration(item.duration) : '');
+    if (!dlg.open) dlg.showModal();
+    if (item.type === 'video' && item.cloudinary?.delivery !== 'authenticated' && (asset || youtube || social)) {
+      const waiting = document.createElement('p');
+      waiting.textContent = 'Preverjam razpoložljivost videa …';
+      waiting.setAttribute('role', 'status');
+      player.append(waiting);
+      let allowed = false;
+      try {
+        const response = await fetch('/api/gallery/video-status', {
+          cache: 'no-store', signal: AbortSignal.timeout(5000)
+        });
+        allowed = response.ok && (await response.json()).playbackAllowed === true;
+      } catch { /* Playback is paused if the quota service cannot confirm availability. */ }
+      if (!dlg.open || waiting.parentNode !== player) return;
+      waiting.remove();
+      if (!allowed) {
+        showMediaError(player, 'Predvajanje videov je začasno izklopljeno.');
+        return;
+      }
+    }
     if (!asset && youtube) {
       showYouTube(player, youtube, titleOf(item));
     } else if (!asset && social) {
@@ -151,9 +174,6 @@
       img.addEventListener('error', () => showMediaError(player, 'Fotografije trenutno ni mogoče naložiti.'), { once:true });
       img.src=asset;player.append(img);
     }
-    $('dialog-note').textContent = item.collection === 'website' ? 'DJ Arwenn' :
-      (item.year || 'Datum ni znan') + ' · ' + (sourceNames[item.source] || 'Instagram') + (item.duration ? ' · ' + duration(item.duration) : '');
-    dlg.showModal();
   }
   function showMediaError(player, message) {
     const note = document.createElement('p');

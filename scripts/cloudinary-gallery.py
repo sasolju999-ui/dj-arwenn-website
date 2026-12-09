@@ -79,7 +79,7 @@ def report(cloud, usage, state):
     alerts = [limit for limit in active if limit not in previous.get("active", [])]
     if state:
         write_json(state, {"cloud": cloud, "active": active})
-    return dict(usage, alerts=alerts, pause_uploads=95 in active)
+    return dict(usage, alerts=alerts, pause_uploads=85 in active, pause_playback=95 in active)
 
 
 def main():

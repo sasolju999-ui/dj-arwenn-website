@@ -1,0 +1,12 @@
+{
+  "name": "dj-arwenn-gallery-quota-preview",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-03",
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["0 * * * *"] },
+  "durable_objects": {
+    "bindings": [{ "name": "QUOTA", "class_name": "GalleryQuota" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GalleryQuota"] }]
+}
