@@ -120,18 +120,19 @@ Za celovit razvojni test rezervacij je potrebna ločena testna baza.
 
 V Worker za kvoto zasebno dodaj `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`,
 `CLOUDINARY_API_SECRET` in neodvisni naključni `GALLERY_ADMIN_TOKEN`. Za
-Gmail namesti ločeno spletno aplikacijo Apps Script iz
-`integrations/gallery-quota/mail.gs` v izbranem Google računu.
-`GALLERY_RECIPIENT` in naključni `GALLERY_MAIL_TOKEN` shrani v Script
-Properties. V Worker secrets dodaj URL namestitve kot `GALLERY_MAIL_URL` in
-isti `GALLERY_MAIL_TOKEN`. Testna aplikacija ima enega vnaprej nastavljenega
-prejemnika in lastno skrivnost. Produkcijski obrazec uporablja svoj obstoječi
-Gmail most. Skrivnosti vnesi v nadzorni plošči ali prek `wrangler secret put`.
+opozorila uporabi zasebni Apps Script iz `integrations/gallery-quota/mail.gs`.
+V Script Properties vnesi `GALLERY_RECIPIENT`, `GALLERY_QUOTA_ORIGIN`
+(osnovni HTTPS naslov razvojnega Workerja brez končne poševnice) in naključno
+skrivnost `GALLERY_MAIL_TOKEN`. Enako skrivnost nastavi med Worker secrets.
+Za `pollGalleryAlerts` namesti časovni sprožilec na pet minut. Apps Script
+sam bere in potrjuje opozorila z ločeno skrivnostjo. Za pošiljanje potrebuje
+Google dovoljenje MailApp. Obstoječi Gmail most za rezervacije je ločen.
+Skrivnosti vnesi v nadzorni plošči ali prek `wrangler secret put`.
 
 - `GET /admin` vrne urejeno meritev, dovoljenja in število čakajočih obvestil.
 - `POST /check` sproži preverjanje pred urnim rokom. `POST /resume` po sveži
   meritvi ročno sprosti vsak ukrep, katerega prag ni več dosežen.
-- `POST /test-mail` pošlje namensko testno sporočilo na nastavljen naslov.
+- `POST /test-mail` doda namensko testno sporočilo v čakalno vrsto.
   Potrdi prejem v predalu z neponovljivim ID-jem iz odgovora. Preizkus ne
   spreminja porabe, pragov ali dovoljenj za predvajanje.
 - Ti postopki zahtevajo glavo `Authorization: Bearer` z zasebno
@@ -141,9 +142,9 @@ Gmail most. Skrivnosti vnesi v nadzorni plošči ali prek `wrangler secret put`.
   dveh ur, začasno zapre obe poti. Cloudinary meri na ravni računa in podatke
   osvežuje z zamikom. Urna kontrola ne postavlja zgornje meje porabe.
 - Ko poraba pade pod določen prag, se opozorilo lahko ob ponovnem dvigu
-  znova sproži. En ID se v mostu obdela največ enkrat. Če se Apps Script
-  prekine med zapisom ID-ja in dostavo, je možno zgrešeno sporočilo. Izpis
-  zasebnega `GET /admin` je namenjen preverjanju stanja.
+  znova sproži. Apps Script potrdi ID po uspešnem pošiljanju. Prekinjen
+  poskus dostave ostane v čakalni vrsti in je viden v dnevniku izvajanja.
+  Po pregledu predala lahko skrbnik ponovno obravnava ta ID.
 - Worker bere podatke in ne kliče obračunskih API-jev. Nastavitve plačil
   v Cloudinaryju se upravljajo ločeno.
 

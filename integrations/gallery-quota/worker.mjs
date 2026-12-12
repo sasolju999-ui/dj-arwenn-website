@@ -66,22 +66,6 @@ function takeToken(request, expected) {
   return diff === 0;
 }
 
-async function sendNotice(env, notice) {
-  if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(env.GALLERY_MAIL_URL ?? "") ||
-      (env.GALLERY_MAIL_TOKEN?.length ?? 0) < 32) return false;
-  try {
-    const response = await fetch(env.GALLERY_MAIL_URL, {
-      method: "POST",
-      body: JSON.stringify({ ...notice, token: env.GALLERY_MAIL_TOKEN }),
-      signal: AbortSignal.timeout(15000)
-    });
-    const data = response.ok ? await response.json() : null;
-    return data?.ok === true && data.id === notice.id;
-  } catch {
-    return false;
-  }
-}
-
 const freshState = () => ({ active: [], pending: [], pauseUploads: false, pausePlayback: false, available: false });
 
 export class GalleryQuota {
@@ -111,11 +95,6 @@ export class GalleryQuota {
     } catch {
       await this.change(state => ({ ...state, available: false }));
     }
-    const { pending } = await this.load();
-    for (const notice of pending.slice(0, 3)) {
-      if (!await sendNotice(this.env, notice)) break;
-      await this.change(state => ({ ...state, pending: state.pending.filter(item => item.id !== notice.id) }));
-    }
     return (await this.load()).available;
   }
 
@@ -138,6 +117,31 @@ export class GalleryQuota {
       return json({ ...permissions(state, Date.now()), sample: state.sample ?? null,
         checkedAt: state.checkedAt ?? null, pendingNotices: state.pending.length });
     }
+    if (path === "/test-mail" && request.method === "POST") {
+      if ((this.env.GALLERY_MAIL_TOKEN?.length ?? 0) < 32) return json({ ok: false }, 503);
+      const notice = { id: crypto.randomUUID(), test: true };
+      const state = await this.change(previous => previous.pending.some(item => item.test)
+        ? previous : { ...previous, pending: [...previous.pending, notice] });
+      return json({ ok: true, id: state.pending.find(item => item.test).id }, 202);
+    }
+    if (path === "/mail-pending" && request.method === "GET") {
+      return json({ notices: (await this.load()).pending.slice(0, 10) });
+    }
+    if (path === "/mail-ack" && request.method === "POST") {
+      if (Number(request.headers.get("Content-Length")) > 2048) return json({ ok: false }, 413);
+      let ids;
+      try {
+        const body = await request.text();
+        if (body.length > 2048) return json({ ok: false }, 413);
+        ids = JSON.parse(body)?.ids;
+      } catch { return json({ ok: false }, 400); }
+      if (!Array.isArray(ids) || !ids.length || ids.length > 10 ||
+          !ids.every(id => typeof id === "string" && /^[0-9a-f-]{36}$/.test(id))) {
+        return json({ ok: false }, 400);
+      }
+      await this.change(state => ({ ...state, pending: state.pending.filter(item => !ids.includes(item.id)) }));
+      return json({ ok: true });
+    }
     return json({ error: "not_found" }, 404);
   }
 }
@@ -150,13 +154,12 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path === "/status" && request.method === "GET") return quota(env).fetch(request);
+    if (path === "/mail-pending" || path === "/mail-ack") {
+      if (!takeToken(request, env.GALLERY_MAIL_TOKEN)) return json({ error: "not_found" }, 404);
+      return quota(env).fetch(request);
+    }
     if (!["/admin", "/resume", "/check", "/test-mail"].includes(path) ||
         !takeToken(request, env.GALLERY_ADMIN_TOKEN)) return json({ error: "not_found" }, 404);
-    if (path === "/test-mail" && request.method === "POST") {
-      const id = crypto.randomUUID();
-      const sent = await sendNotice(env, { id, test: true });
-      return json({ ok: sent, id }, sent ? 200 : 503);
-    }
     return quota(env).fetch(request);
   },
   scheduled(_event, env, ctx) {

@@ -65,7 +65,6 @@ test("hourly check records one threshold notice and fails closed when provider r
     put: async (key, value) => values.set(key, value),
     transaction: fn => fn(storage)
   };
-  const notices = [];
   let providerCalls = 0;
   let providerUnavailable = false;
   t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -79,28 +78,23 @@ test("hourly check records one threshold notice and fails closed when provider r
         bandwidth: { usage: 456 }, transformations: { usage: 0 }
       });
     }
-    assert.equal(url, "https://script.google.com/macros/s/fixture/exec");
-    const notice = JSON.parse(options.body);
-    notices.push(notice);
-    return Response.json({ ok: true, id: notice.id });
+    assert.fail("Unexpected upstream request: " + url);
   });
   const instance = new GalleryQuota({ storage }, {
     CLOUDINARY_CLOUD_NAME: "example",
     CLOUDINARY_API_KEY: "test-key",
     CLOUDINARY_API_SECRET: "test-secret",
-    GALLERY_MAIL_URL: "https://script.google.com/macros/s/fixture/exec",
-    GALLERY_MAIL_TOKEN: "mock".repeat(8)
   });
   const check = () => instance.fetch(new Request("https://quota.internal/check", { method: "POST" }));
   const admin = () => instance.fetch(new Request("https://quota.internal/admin")).then(r => r.json());
   const simultaneous = await Promise.all([check(), check()]);
   assert.deepEqual(simultaneous.map(result => result.status), [200, 200]);
   assert.equal(providerCalls, 1);
-  assert.deepEqual(notices.map(item => item.threshold), [70]);
   await check();
-  assert.equal(notices.length, 1);
+  const queued = await instance.fetch(new Request("https://quota.internal/mail-pending")).then(r => r.json());
+  assert.deepEqual(queued.notices.map(item => item.threshold), [70]);
   assert.deepEqual((await admin()).sample.breakdown, { storage: 123, bandwidth: 456, transformations: 0 });
-  assert.equal((await admin()).pendingNotices, 0);
+  assert.equal((await admin()).pendingNotices, 1);
 
   providerUnavailable = true;
   assert.equal((await check()).status, 503);
@@ -108,26 +102,35 @@ test("hourly check records one threshold notice and fails closed when provider r
   assert.equal((await admin()).playbackAllowed, false);
 });
 
-test("the administrative email test calls the bridge without changing quota state", async t => {
-  const secret = "local-test-token".repeat(4);
-  const url = "https://script.google.com/macros/s/fixture/exec";
-  const env = {
-    GALLERY_ADMIN_TOKEN: secret, GALLERY_MAIL_URL: url, GALLERY_MAIL_TOKEN: secret
+test("an admin queues one test and only the mail token can read and acknowledge it", async () => {
+  const values = new Map();
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    transaction: fn => fn(storage)
   };
-  const sent = t.mock.method(globalThis, "fetch", async (destination, options) => {
-    const body = JSON.parse(options.body);
-    assert.equal(destination, url);
-    assert.equal(body.token, secret);
-    assert.equal(body.test, true);
-    assert.equal(body.threshold, undefined);
-    return Response.json({ ok: true, id: body.id });
+  const env = {
+    GALLERY_ADMIN_TOKEN: "test-admin".repeat(4),
+    GALLERY_MAIL_TOKEN: "test-mail".repeat(4)
+  };
+  const instance = new GalleryQuota({ storage }, env);
+  env.QUOTA = { idFromName: value => value, get: () => instance };
+  const request = (path, token, method = "GET", data = undefined) => new Request("https://test.local/" + path, {
+    method, headers: token ? { Authorization: "Bearer " + token } : {},
+    body: data === undefined ? undefined : JSON.stringify(data)
   });
-  const request = token => new Request("https://test.local/test-mail", {
-    method: "POST", headers: token ? { Authorization: "Bearer " + token } : {}
-  });
-  assert.equal((await worker.fetch(request(), env)).status, 404);
-  const response = await worker.fetch(request(secret), env);
-  assert.equal(response.status, 200);
-  assert.match((await response.json()).id, /^[0-9a-f-]{36}$/);
-  assert.equal(sent.mock.callCount(), 1);
+  const call = (path, token, method, data) => worker.fetch(request(path, token, method, data), env);
+  assert.equal((await call("test-mail", env.GALLERY_MAIL_TOKEN, "POST")).status, 404);
+  assert.equal((await call("mail-pending", env.GALLERY_ADMIN_TOKEN)).status, 404);
+  const added = await call("test-mail", env.GALLERY_ADMIN_TOKEN, "POST");
+  assert.equal(added.status, 202);
+  const { id } = await added.json();
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  assert.equal((await (await call("test-mail", env.GALLERY_ADMIN_TOKEN, "POST")).json()).id, id);
+  const { notices } = await (await call("mail-pending", env.GALLERY_MAIL_TOKEN)).json();
+  assert.deepEqual(notices, [{ id, test:true }]);
+  assert.equal((await call("mail-ack", env.GALLERY_MAIL_TOKEN, "POST", { ids: ["invalid"] })).status, 400);
+  assert.equal((await call("mail-ack", env.GALLERY_MAIL_TOKEN, "POST", { ids: [id] })).status, 200);
+  assert.deepEqual((await (await call("mail-pending", env.GALLERY_MAIL_TOKEN)).json()).notices, []);
+  assert.deepEqual((await (await call("status")).json()), { playbackAllowed:false });
 });
