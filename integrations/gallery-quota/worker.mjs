@@ -45,16 +45,27 @@ export function resume(state, now) {
   };
 }
 
+class UsageError extends Error {}
+
 async function getUsage(env) {
   const cloud = env.CLOUDINARY_CLOUD_NAME;
   const { CLOUDINARY_API_KEY: key, CLOUDINARY_API_SECRET: secret } = env;
-  if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(cloud ?? "") || !key || !secret) throw new Error("configuration");
-  const response = await fetch("https://api.cloudinary.com/v1_1/" + cloud + "/usage", {
-    headers: { Authorization: "Basic " + btoa(key + ":" + secret), Accept: "application/json" },
-    redirect: "error", signal: AbortSignal.timeout(15000)
-  });
-  if (!response.ok) throw new Error("usage_unavailable");
-  return parseUsage(await response.json());
+  if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(cloud ?? "") || !key || !secret) throw new UsageError("configuration");
+  let response;
+  try {
+    response = await fetch("https://api.cloudinary.com/v1_1/" + cloud + "/usage", {
+      headers: { Authorization: "Basic " + btoa(key + ":" + secret), Accept: "application/json" },
+      redirect: "error", signal: AbortSignal.timeout(15000)
+    });
+  } catch {
+    throw new UsageError("cloudinary_connection");
+  }
+  if (!response.ok) throw new UsageError("cloudinary_http_" + response.status);
+  try {
+    return parseUsage(await response.json());
+  } catch {
+    throw new UsageError("cloudinary_usage_response");
+  }
 }
 
 function takeToken(request, expected) {
@@ -89,21 +100,24 @@ export class GalleryQuota {
   }
 
   async refresh() {
+    let sample;
     try {
-      const sample = await getUsage(this.env);
-      await this.change(state => recordUsage(state, sample, Date.now()));
-    } catch {
-      await this.change(state => ({ ...state, available: false }));
+      sample = await getUsage(this.env);
+    } catch (error) {
+      const failure = error instanceof UsageError ? error.message : "quota_read_failed";
+      await this.change(state => ({ ...state, available: false, failure }));
+      return { ok: false, failure };
     }
-    return (await this.load()).available;
+    await this.change(state => ({ ...recordUsage(state, sample, Date.now()), failure: null }));
+    return { ok: true };
   }
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === "/check" && request.method === "POST") {
       this.poll ??= this.refresh().finally(() => { this.poll = null; });
-      const available = await this.poll;
-      return json({ ok: available }, available ? 200 : 503);
+      const result = await this.poll;
+      return json(result, result.ok ? 200 : 503);
     }
     if (path === "/status" && request.method === "GET") {
       return json({ playbackAllowed: permissions(await this.load(), Date.now()).playbackAllowed });
@@ -115,7 +129,7 @@ export class GalleryQuota {
     if (path === "/admin" && request.method === "GET") {
       const state = await this.load();
       return json({ ...permissions(state, Date.now()), sample: state.sample ?? null,
-        checkedAt: state.checkedAt ?? null, pendingNotices: state.pending.length });
+        checkedAt: state.checkedAt ?? null, failure: state.failure ?? null, pendingNotices: state.pending.length });
     }
     if (path === "/test-mail" && request.method === "POST") {
       if ((this.env.GALLERY_MAIL_TOKEN?.length ?? 0) < 32) return json({ ok: false }, 503);
@@ -163,8 +177,11 @@ export default {
     return quota(env).fetch(request);
   },
   scheduled(_event, env, ctx) {
-    ctx.waitUntil(quota(env).fetch("https://quota.internal/check", { method: "POST" }).then(response => {
-      if (!response.ok) throw new Error("quota_check_failed");
+    ctx.waitUntil(quota(env).fetch("https://quota.internal/check", { method: "POST" }).then(async response => {
+      if (!response.ok) {
+        const { failure } = await response.json();
+        throw new Error(failure || "quota_check_failed");
+      }
     }));
   }
 };

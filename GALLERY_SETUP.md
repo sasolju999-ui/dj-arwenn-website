@@ -129,7 +129,7 @@ sam bere in potrjuje opozorila z ločeno skrivnostjo. Za pošiljanje potrebuje
 Google dovoljenje MailApp. Obstoječi Gmail most za rezervacije je ločen.
 Skrivnosti vnesi v nadzorni plošči ali prek `wrangler secret put`.
 
-- `GET /admin` vrne urejeno meritev, dovoljenja in število čakajočih obvestil.
+- `GET /admin` vrne urejeno meritev, dovoljenja, število čakajočih obvestil in kodo zadnje neuspele meritve. Kodirano napako zabeleži tudi urni zagon. Javni status še naprej vrne le stanje predvajanja.
 - `POST /check` sproži preverjanje pred urnim rokom. `POST /resume` po sveži
   meritvi ročno sprosti vsak ukrep, katerega prag ni več dosežen.
 - `POST /test-mail` doda namensko testno sporočilo v čakalno vrsto.

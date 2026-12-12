@@ -97,9 +97,17 @@ test("hourly check records one threshold notice and fails closed when provider r
   assert.equal((await admin()).pendingNotices, 1);
 
   providerUnavailable = true;
-  assert.equal((await check()).status, 503);
+  const failed = await check();
+  assert.equal(failed.status, 503);
+  assert.deepEqual(await failed.json(), { ok: false, failure: "cloudinary_http_503" });
+  assert.equal((await admin()).failure, "cloudinary_http_503");
+  const status = () => instance.fetch(new Request("https://quota.internal/status")).then(r => r.json());
+  assert.deepEqual(await status(), { playbackAllowed: false });
   assert.equal((await admin()).uploadsAllowed, false);
   assert.equal((await admin()).playbackAllowed, false);
+  providerUnavailable = false;
+  assert.equal((await check()).status, 200);
+  assert.equal((await admin()).failure, null);
 });
 
 test("an admin queues one test and only the mail token can read and acknowledge it", async () => {
