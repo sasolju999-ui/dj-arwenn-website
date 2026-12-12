@@ -3,7 +3,7 @@
   "source": "DJ Arwenn Instagram exports verified 2026-12-07",
   "mediaBaseUrl": "",
   "mediaKeyPattern": "{id}.mp4 / {id}.webp",
-  "count": 433,
+  "count": 444,
   "items": [
     {
       "id": "0001",
@@ -5199,6 +5199,116 @@
       "orientation": "portrait",
       "hasAudio": true,
       "quality": "temno_preveri",
+      "duplicateOf": null
+    },
+    {
+      "id": "0442",
+      "type": "video",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": 150,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0443",
+      "type": "video",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": 84,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0444",
+      "type": "video",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": 47,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0445",
+      "type": "video",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": 18,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0446",
+      "type": "video",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": 37,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0447",
+      "type": "video",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": 63,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0448",
+      "type": "image",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": null,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0449",
+      "type": "image",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": null,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0450",
+      "type": "image",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": null,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0451",
+      "type": "image",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": null,
+      "approved": false,
+      "duplicateOf": null
+    },
+    {
+      "id": "0452",
+      "type": "video",
+      "source": "event",
+      "year": 2026,
+      "month": "202612",
+      "duration": 30,
+      "approved": false,
       "duplicateOf": null
     }
   ]
