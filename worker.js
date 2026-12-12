@@ -720,9 +720,53 @@ async function sendTurnstileEnquiry(request, env) {
   }
 }
 
+async function galleryVideo(request, env, id) {
+  try {
+    const quota = await env.GALLERY_QUOTA?.fetch("https://quota.internal/status");
+    if (!quota?.ok || (await quota.json()).playbackAllowed !== true) {
+      return reply({ error: "playback_paused" }, 503);
+    }
+    const manifestRequest = new Request(new URL("/gallery/data/manifest.json", request.url));
+    const assets = await env.ASSETS.fetch(manifestRequest);
+    if (!assets.ok) return reply({ error: "video_unavailable" }, 503);
+    const item = (await assets.json()).items.find(entry => entry.id === id);
+    if (item?.approved !== true || item.type !== "video" || item.cloudinary?.delivery !== "authenticated") {
+      return reply({ error: "not_found" }, 404);
+    }
+    const { cloud, version } = item.cloudinary;
+    const secret = env.GALLERY_CLOUDINARY_SIGNING_SECRET;
+    if (!secret || cloud !== env.GALLERY_CLOUDINARY_CLOUD_NAME ||
+        !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(cloud) || !Number.isSafeInteger(version) || version <= 0) {
+      return reply({ error: "video_unavailable" }, 503);
+    }
+    // Unique public IDs with overwrite disabled. Omit the optional delivery version.
+    const path = "dj-arwenn/media/" + id + ".mp4";
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(path + secret));
+    const signature = btoa(String.fromCharCode(...new Uint8Array(digest)))
+      .replaceAll("+", "-").replaceAll("/", "_").slice(0, 8);
+    return new Response(null, { status: 302, headers: {
+      "Location": "https://res.cloudinary.com/" + cloud + "/video/authenticated/s--" + signature + "--/" + path,
+      "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"
+    } });
+  } catch {
+    return reply({ error: "video_unavailable" }, 503);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    const video = /^\/api\/gallery\/video\/([0-9]{4})$/.exec(path);
+    if (video && request.method === "GET") return galleryVideo(request, env, video[1]);
+    if (path === "/api/gallery/video-status" && request.method === "GET") {
+      try {
+        const response = await env.GALLERY_QUOTA?.fetch("https://quota.internal/status");
+        const state = response?.ok ? await response.json() : null;
+        return reply({ playbackAllowed: state?.playbackAllowed === true });
+      } catch {
+        return reply({ playbackAllowed: false }, 503);
+      }
+    }
     if (path === "/api/availability") return checkAvailability(request, env);
     if (path === "/api/enquiry/config") return enquiryConfig(request, env);
     if (path === "/api/enquiry") return sendTurnstileEnquiry(request, env);
