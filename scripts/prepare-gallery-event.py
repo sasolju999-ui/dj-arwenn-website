@@ -70,11 +70,22 @@ def prepare(source, output, manifest, inventory, month):
     catalog = json.loads(manifest.read_text())
     items = catalog["items"]
     with inventory.open(encoding="utf-8-sig", newline="") as file:
-        existing = list(csv.DictReader(file))
-    by_hash = {row["sha256"]: row["id"] for row in reversed(existing) if row["kind"] in {"video", "image"}}
+        reader = csv.DictReader(file)
+        existing = list(reader)
+        fields = list(reader.fieldnames or [])
+    if not {"id", "kind", "path", "sha256"} <= set(fields):
+        raise ValueError("Private inventory is missing required fields.")
+    inventory_ids = [row["id"] for row in existing]
+    catalog_ids = [item["id"] for item in items]
+    if (not all(re.fullmatch(r"[0-9]{4}", value) for value in inventory_ids + catalog_ids)
+            or len(set(inventory_ids)) != len(inventory_ids)
+            or len(set(catalog_ids)) != len(catalog_ids)):
+        raise ValueError("Invalid or repeated archive ID.")
+    by_hash = {row["sha256"]: row["id"] for row in reversed(existing)
+               if row["kind"] in {"video", "image"} and row["sha256"]}
     inputs = sorted(path for path in source.rglob("*")
                     if path.is_file() and not path.is_symlink() and path.suffix.lower() in PHOTOS | VIDEOS)
-    next_id = max(int(item["id"]) for item in items) + 1
+    next_id = max((int(value) for value in inventory_ids + catalog_ids), default=0) + 1
     if not inputs or next_id + len(inputs) - 1 > 9999:
         raise ValueError("No compatible files, or not enough free four-digit archive IDs.")
     new_rows = []
@@ -102,9 +113,9 @@ def prepare(source, output, manifest, inventory, month):
         catalog["count"] = len(items)
         (stage / "manifest.json").write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n")
         with (stage / "event-inventory-private.csv").open("w", newline="", encoding="utf-8-sig") as file:
-            writer = csv.DictWriter(file, fieldnames=["id","kind","path","sha256"])
+            writer = csv.DictWriter(file, fieldnames=fields)
             writer.writeheader()
-            writer.writerows({key: row.get(key, "") for key in writer.fieldnames} for row in existing)
+            writer.writerows(existing)
             writer.writerows(new_rows)
         (stage / "decisions.json").write_text(json.dumps({"version":1,"decisions":{}}, indent=2)+"\n")
         stage.rename(output)
