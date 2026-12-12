@@ -1,9 +1,10 @@
 // DJ Arwenn Content Publisher V1: offline staging only. Node.js 20+.
-import { readFile, mkdir, mkdtemp, copyFile, writeFile, realpath, lstat, rename, rm } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, copyFile, link, writeFile, realpath, lstat, rename, rm } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { prepareSocial } from "./story-media.mjs";
 export function buildPlan(event) {
   const validId = x => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(x);
   if (!event || !validId(event.eventId) || typeof event.caption !== "string" || !event.caption.trim() || !Array.isArray(event.assets)) throw Error("Invalid event manifest");
@@ -34,7 +35,7 @@ async function digest(file) {
   return hash.digest("hex");
 }
 
-export async function prepare(manifest, source, output) {
+export async function prepare(manifest, source, output, { social = false } = {}) {
   const plan = buildPlan(JSON.parse(await readFile(manifest, "utf8")));
   const sourceRoot = await realpath(source);
   const out = path.resolve(output);
@@ -63,8 +64,15 @@ export async function prepare(manifest, source, output) {
     await mkdir(path.join(stage,"facebook"));
     for (const [i,item] of plan.facebook.assets.entries()) {
       const ext=path.extname(item.file).toLowerCase();
-      await copyFile(path.join(stage,"media",item.id+ext),path.join(stage,"facebook",String(i+1).padStart(3,"0")+"-"+item.id+ext));
+      const sourceFile = path.join(stage, "media", item.id + ext);
+      const target = path.join(stage, "facebook", String(i + 1).padStart(3, "0") + "-" + item.id + ext);
+      try { await link(sourceFile, target); }
+      catch (error) {
+        if (!["EPERM", "ENOTSUP", "EXDEV", "ENOSYS", "EACCES", "EINVAL"].includes(error.code)) throw error;
+        await copyFile(sourceFile, target);
+      }
     }
+    if (social) await prepareSocial(plan, stage);
     await writeFile(path.join(stage,"caption.txt"),plan.facebook.caption+"\n","utf8");
     await writeFile(path.join(stage,"plan.json"),JSON.stringify(plan,null,2)+"\n","utf8");
     await writeFile(path.join(stage,"NEXT.txt"),"Private output. Open Facebook profile, select facebook/ files in order, paste caption.txt, schedule once. After publication share to DJ Arwenn Page. Story/Reel entries are plans only; do not duplicate existing Metricool entries. Record actual post links separately. No publication has occurred.\n","utf8");
@@ -73,7 +81,7 @@ export async function prepare(manifest, source, output) {
   } finally { await rm(stage,{recursive:true,force:true}); }
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
-  const [manifest,source,output]=process.argv.slice(2);
-  if(!manifest||!source||!output){console.error("Usage: node publisher/prepare.mjs manifest.json private-source private-output");process.exitCode=2;}
-  else try{ console.log(JSON.stringify(await prepare(manifest,source,output),null,2)); } catch(e){console.error(e.message);process.exitCode=1;}
+  const [manifest,source,output,mode,...extra]=process.argv.slice(2);
+  if(!manifest||!source||!output||extra.length||(mode&&mode!=="--social")){console.error("Usage: node publisher/prepare.mjs manifest.json private-source private-output [--social]");process.exitCode=2;}
+  else try{ console.log(JSON.stringify(await prepare(manifest,source,output,{social:mode==="--social"}),null,2)); } catch(e){console.error(e.message);process.exitCode=1;}
 }

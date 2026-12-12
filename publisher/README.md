@@ -1,0 +1,40 @@
+# DJ Arwenn Publisher V1
+
+## Zasebni pregled
+
+Apps Script iz mape `review/` namesti v projekt lastnika gradiva. Kopiraj `Code.gs`, `Publishing.gs`, `Index.html` in manifest. Nastavi Drive API v3. Spletna aplikacija se izvaja **kot prijavljeni uporabnik**, dostop pa zahteva Google račun na seznamu `REVIEW_USERS`. Vpiši samo pooblaščene recenzente. Projekt skripte ureja lastnik. Recenzenti potrebujejo bralni dostop do ustreznih map in uredniški dostop do preglednice odločitev. Nastavitve deljenja preveri tudi v Driveu.
+
+V Script Properties nastavi:
+
+| Nastavitev | Vrednost |
+|---|---|
+| `REVIEW_USERS` | E-pošte pooblaščenih recenzentov, ločene z vejico |
+| `REVIEW_INPUT_ROOT` | ID obstoječe mape vhodnih gradiv |
+| `REVIEW_EDITED_ROOT` | ID obstoječe mape obdelanih gradiv |
+| `REVIEW_SHEET` | ID zasebne Google preglednice |
+| `REVIEW_ARCHIVE_CSV` | ID zasebnega popisa `01_VSI_MEDIJI.csv` |
+| `REVIEW_ARCHIVE_CATALOG` | ID zasebnega vizualnega kataloga |
+| `METRICOOL_USER_ID`, `METRICOOL_BRAND_ID`, `METRICOOL_API_TOKEN` | Izbirna povezava za preverjanje vnosov prek Metricool API |
+
+Preglednica potrebuje zavihek `Odločitve` z glavo `Revision | Reviewer | Event | Media | SHA256 | Decision` v A1:F1 in zavihek `Objave` z glavo `Time | Key | Publication` v A1:C1. Te zavihke ureja aplikacija. Zgodovina odločitev in objav se dodaja po vrsticah. Prazne odločitve imajo stanje »Za pregled«.
+
+Ob osvežitvi center zazna datumske dogodke `YYYY-MM-DD` v obeh mapah in `YYYY-MM-DD_HQ` med obdelanimi. Medije predvaja Drive pod prijavo recenzenta. Vsaka odločitev velja za konkretno datoteko in njeno kontrolno vsoto SHA-256. Če ponudnik kontrolne vsote še ne vrne, se odločitev začasno ne shrani. Povezava do zasebnega vizualnega kataloga in arhivski ID omogočata pregled arhivskih gradiv. Za ogled celotnih izvornih arhivskih videov uporabi zasebni izvorni ZIP. Izvoz arhivskih medijev v Publisher potrebuje datoteko v mapi ustreznega dogodka.
+
+Prvi namestitveni preizkus izvedi z dovoljenim in nedovoljenim računom ter poskusi shraniti odločitev v dveh zavihkih hkrati. Overi predvajanje v Driveu na telefonu in namizju. Preveri, da sta po izvozu navedena samo pravilna datoteka in ciljni kanal.
+
+## Priprava na Windows
+
+1. Odpri dogodek, preveri odobritve po kanalih in izvozi JSON za Publisher. Iz obstoječega zasebnega Drivea prenesi odobrene datoteke ali uporabi lokalno sinhronizirano mapo. Imena morajo ustrezati izvozu.
+2. V sistemu z Node.js 20+ in FFmpeg/FFprobe na poti zaženi:
+
+   ```powershell
+   node publisher/prepare.mjs path-to-export.json path-to-private-media path-to-new-output --social
+   ```
+
+3. V `plan.json` preveri opozorila pri posnetkih. Daljši Storyji dobijo zaporedne odseke pod 60 sekundami, ki skupaj pokrijejo celoten izvorni čas. Posnetki v `facebook/` ohranijo izvorne bajte in vrstni red iz paketa. Pri skupni Facebook objavi v osebnem profilu izberi vse datoteke iz `facebook/` v eni objavi in prilepi `caption.txt`. Po dejanski objavi zabeleži permalink in uporabi Facebookovo delitev na DJ Arwenn stran.
+4. Odobrene posamezne Storyje in Reelse iz zasebne mape dodaj v uradni Metricool Planner. Pred načrtovanjem preveri evidenco in Planner za isti dogodek, format in termin. Zabeleži Metricool ID za vsak kanal. Center s tem ID-jem bere stanje prek uradnega API-ja. Za potrditev dejanske objave zahteva ustrezno stanje in povezavo. Če API dostop na obstoječem paketu ni na voljo, ročno zabeleži že preverjeno povezavo. Highlights dodaj v Instagramu po objavi in zabeleži povezavo.
+5. Spletne odobritve potujejo v ločeni postopek galerije, ki preveri medijski ID, odobritev in trenutno kvoto.
+
+Facebook profil in delitev se vodita kot po en vnos na dogodek. Za Storyje in Reelse se zaporedna številka vodi po kanalu in formatu, enaki ID-ji ali povezave se zavrnejo. Uporabi aplikacijo za vnose, da veljajo preverjanja. Nastavitev Metricoola zavestno omogoča branje stanja. Nova načrtovanja in nalaganje medijev potekajo prek uradnega uporabniškega vmesnika in lahko uporabljajo zasebne lokalne datoteke. Uradni API za prenos na podlagi URL zahteva javno dostopne povezave.
+
+Viri omejitev: [Metricool — formati in omejitve](https://help.metricool.com/publishing-requirements-for-images-and-videos-from-metricool-vfc8n), [Metricool — API](https://help.metricool.com/basic-guide-for-api-integration-r97af), [Metricool — omejitve Meta API-ja](https://help.metricool.com/api-limitations-per-social-network-n7zlr).
