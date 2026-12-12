@@ -107,7 +107,7 @@ async function promotionParts(item, file, stage, original) {
       '-c:v', 'libx264', '-preset', 'fast', '-crf', '18', '-maxrate', '10M', '-bufsize', '20M',
       '-pix_fmt', 'yuv420p', '-r', '30', '-g', '60', '-flags', '+cgop',
       ...(audio ? (copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2']) : []),
-      '-map_metadata', '-1', '-movflags', '+faststart', '-use_editlist', '0', '-threads', '4', destination
+      '-map_metadata', '-1', '-movflags', '+faststart', '-threads', '4', destination
     ], { windowsHide: true });
     const output = await probe(destination);
     if (!dimensions(output.video) || output.video.codec_name !== 'h264' || output.video.pix_fmt !== 'yuv420p' ||
