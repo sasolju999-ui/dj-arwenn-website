@@ -16,14 +16,11 @@ function publicationSheet_(ctx) {
   return sheet;
 }
 
-function publicationRows_(sheet) {
-  const rows = new Map();
-  if (sheet.getLastRow() > 1) {
-    for (const [, key, json] of sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues()) {
-      if (key && json) rows.set(key, JSON.parse(json));
-    }
-  }
-  return rows;
+function publicationHistory_(sheet) {
+  if (sheet.getLastRow() <= 1) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues()
+    .filter(([, key, json]) => key && json)
+    .map(([, key, json]) => [key, JSON.parse(json)]);
 }
 
 function postKey_(event, placement, slot) {
@@ -36,7 +33,7 @@ function postKey_(event, placement, slot) {
 function listPublications(event) {
   const ctx = access_();
   if (!DAY.test(event)) throw new Error('Izberi dogodek.');
-  return [...publicationRows_(publicationSheet_(ctx)).values()].filter(record => record.event === event);
+  return [...new Map(publicationHistory_(publicationSheet_(ctx))).values()].filter(record => record.event === event);
 }
 
 function recordPublication(event, placement, slot, input) {
@@ -45,9 +42,10 @@ function recordPublication(event, placement, slot, input) {
   if (!events_(ctx).has(event)) throw new Error('Dogodek ni v izbranih mapah.');
   const network = placement.split('-')[0];
   const metricool = typeof input?.metricoolId === 'string' && /^\d{1,20}$/.test(input.metricoolId) ? input.metricoolId : '';
+  const type = placement.split('-')[1];
   let evidence;
   if (input?.source === 'metricool' && metricool && /^.*-(story|reel)$/.test(placement)) {
-    evidence = metricoolEvidence_(ctx, metricool, network, placement.split('-')[1]);
+    evidence = metricoolEvidence_(ctx, metricool, network, type);
   } else if (input?.source === 'manual' && ['scheduled', 'published'].includes(input.status)) {
     const dateTime = String(input.dateTime || '');
     const permalink = String(input.permalink || '').trim();
@@ -63,15 +61,30 @@ function recordPublication(event, placement, slot, input) {
   lock.waitLock(10000);
   try {
     const sheet = publicationSheet_(ctx);
-    const rows = publicationRows_(sheet);
+    const history = publicationHistory_(sheet);
+    const rows = new Map(history);
     const existing = rows.get(key);
-    if (existing?.status === 'published' &&
-        (evidence.status !== 'published' || evidence.permalink !== existing.permalink)) {
+    if (existing?.status === 'published') {
+      if (evidence.status === 'published' && evidence.permalink === existing.permalink &&
+          (!metricool || metricool === existing.metricoolId)) return existing;
       throw new Error('Ta objava že ima zabeleženo dejansko povezavo.');
     }
-    if (existing?.metricoolId && existing.metricoolId !== metricool) throw new Error('Ta termin že ima drug Metricool ID.');
-    for (const [otherKey, record] of rows) {
-      if (otherKey === key) continue;
+    const previousId = existing?.metricoolId || '';
+    if (previousId && previousId !== metricool) {
+      const manualRecovery = !metricool && evidence.status === 'published';
+      const channelRetry = metricool && evidence.singleChannel && evidence.status !== 'draft';
+      if (existing.status !== 'error' || (!manualRecovery && !channelRetry) ||
+          metricoolEvidence_(ctx, previousId, network, type).status !== 'error') {
+        throw new Error('Najprej preveri dejansko stanje prvotne objave na tem kanalu.');
+      }
+    }
+    for (const [otherKey, record] of history) {
+      if (otherKey === key) {
+        if (metricool && metricool !== previousId && record.metricoolId === metricool) {
+          throw new Error('Ta Metricool ID je bil že uporabljen za prejšnji poskus.');
+        }
+        continue;
+      }
       if ((metricool && record.metricoolId === metricool && record.placement.startsWith(network + '-')) ||
           (evidence.permalink && record.permalink === evidence.permalink)) throw new Error('Objava je že v evidenci.');
     }
@@ -81,7 +94,8 @@ function recordPublication(event, placement, slot, input) {
     if (placement === 'instagram-highlight' && rows.get(postKey_(event, 'instagram-story', slot))?.status !== 'published') {
       throw new Error('Najprej zabeleži pripadajoči objavljeni Instagram Story.');
     }
-    const record = { event, placement, slot, ...evidence, metricoolId:metricool, reviewer:ctx.email };
+    const { singleChannel, ...verified } = evidence;
+    const record = { event, placement, slot, ...verified, metricoolId:metricool || previousId, reviewer:ctx.email };
     if (existing && JSON.stringify(existing) === JSON.stringify(record)) return existing;
     const row = sheet.getRange(sheet.getLastRow() + 1, 1, 1, 3);
     row.setNumberFormat('@');
@@ -115,6 +129,6 @@ function metricoolEvidence_(ctx, id, network, type) {
     source:'metricool', dateTime:post.publicationDate?.dateTime || '', timezone:post.publicationDate?.timezone || '',
     status:post.draft === true ? 'draft' : states[providerStatus] || 'unverified',
     permalink:post.draft !== true && providerStatus === 'PUBLISHED' ? verifiedUrl : '',
-    providerStatus
+    providerStatus, singleChannel: post.providers.length === 1
   };
 }

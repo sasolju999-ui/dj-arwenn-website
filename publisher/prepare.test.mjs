@@ -11,11 +11,11 @@ const photo = { id:"photo", file:"photo.jpg", sha256:hash("photo"), approved:tru
 const video = { id:"video", file:"video.mp4", sha256:hash("video"), approved:true, duration:150, targets:["facebook","story","gallery"] };
 const event = { eventId:"sample-event", caption:"Test only", assets:[photo,video,{id:"private",approved:false}] };
 
-test("one mixed Facebook package, Story split flag and private exclusion", () => {
+test("one mixed Facebook package, pending promotion and private exclusion", () => {
   const p=buildPlan(event);
   assert.equal(p.facebook.posts,1);
   assert.deepEqual(p.facebook.assets.map(x=>x.id),["photo","video"]);
-  assert.equal(p.stories[1].status,"needs-splitting");
+  assert.equal(p.stories[1].status,"needs-promotion-render");
   assert.deepEqual(p.excluded,["private"]);
   assert.equal(p.gallery.length,2);
   assert.equal(p.status,"prepared-not-published");
@@ -43,6 +43,7 @@ test("copies exact approved bytes, preserves order and refuses overwrite",async 
   assert.equal(await readFile(path.join(out,"facebook","002-video.mp4"),"utf8"),"video");
   assert.deepEqual((await readdir(path.join(out,"media"))).sort(),["photo.jpg","video.mp4"]);
   assert.equal(await readFile(path.join(out,"caption.txt"),"utf8"),"Test only\n");
+  assert.match(await readFile(path.join(out,"preview.html"),"utf8"), /Glavna Facebook objava/);
   await assert.rejects(prepare(manifest,source,out),/exists/);
 });
 test("hash mismatch fails closed without final output",async t=>{

@@ -52,10 +52,11 @@ function events_(ctx) {
     const root = propertyId_(ctx, property);
     for (const file of children_(root)) {
       if (file.mimeType !== FOLDER) continue;
-      const day = kind === 'edited' ? file.name.replace(/_HQ$/, '') : file.name;
+      const version = kind === 'edited' && /_Promo$/i.test(file.name) ? 'promo' : kind;
+      const day = kind === 'edited' ? file.name.replace(/_(HQ|Promo)$/i, '') : file.name;
       if (!DAY.test(day)) continue;
-      if (!index.has(day)) index.set(day, { day, original: [], edited: [] });
-      index.get(day)[kind].push(file.id);
+      if (!index.has(day)) index.set(day, { day, original: [], edited: [], promo: [] });
+      index.get(day)[version].push(file.id);
     }
   }
   return index;
@@ -101,7 +102,7 @@ function media_(ctx, event) {
   const scope = events_(ctx).get(event);
   if (!scope) throw new Error('Dogodek ni v izbranih mapah.');
   const entries = new Map();
-  for (const version of ['original', 'edited']) {
+  for (const version of ['original', 'edited', 'promo']) {
     for (const folder of scope[version]) {
       for (const file of children_(folder)) {
         const kind = file.mimeType?.startsWith('image/') ? 'image' : file.mimeType?.startsWith('video/') ? 'video' : '';
@@ -142,15 +143,24 @@ function saveDecision(event, id, sha, baseRevision, input) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    if (!media_(ctx, event).some(item => item.id === id && item.sha === sha)) {
+    const item = media_(ctx, event).find(item => item.id === id && item.sha === sha);
+    if (!item) {
       throw new Error('Medij se je spremenil. Osveži dogodek.');
     }
+    if (item.version === 'promo' && (input.gallery === 'approved' || input.facebook === 'approved')) {
+      throw new Error('Promocijski odsek uporabi za Story ali Reel.');
+    }
+    if (item.kind !== 'video' && input.reel === 'approved') throw new Error('Reel zahteva video.');
+    if (item.version === 'promo' && (input.story === 'approved' || input.reel === 'approved') &&
+        input.visualChecked !== true) throw new Error('Pred odobritvijo preveri celoten promocijski odsek.');
     const sheet = ledger_(ctx);
     const previous = latest_(sheet, event).get(reviewKey_(id, sha));
     if ((previous?.revision || '') !== baseRevision) throw new Error('Odločitev je bila medtem spremenjena. Osveži dogodek.');
     const revision = Utilities.getUuid();
     const review = Object.fromEntries(CHANNELS.map(channel => [channel, input[channel]]));
     review.notes = input.notes.trim();
+    review.audioAllowed = item.version !== 'promo' && input.audioAllowed === true;
+    review.visualChecked = item.version === 'promo' && input.visualChecked === true;
     const row = sheet.getRange(sheet.getLastRow() + 1, 1, 1, 6);
     row.setNumberFormat('@');
     row.setValues([[revision, ctx.email, event, id, sha, JSON.stringify(review)]]);
@@ -168,13 +178,15 @@ function publisherExport(event, caption) {
   const assets = [];
   const hashes = new Set();
   for (const item of media_(ctx, event)) {
+    if (item.version === 'promo') continue;
     const review = latest.get(reviewKey_(item.id, item.sha));
     const targets = CHANNELS.filter(channel => review?.[channel] === 'approved');
     if (!targets.length) continue;
     if (hashes.has(item.sha)) throw new Error('Dve potrjeni datoteki imata enak SHA-256. Izberi eno različico.');
     if (item.kind === 'video' && !item.duration) throw new Error('Manjka dolžina videa ' + item.name + '.');
     hashes.add(item.sha);
-    assets.push({ id: item.id, file: item.name, sha256: item.sha, duration: item.duration, approved: true, targets });
+    assets.push({ id: item.id, file: item.name, sha256: item.sha, duration: item.duration,
+      audioAllowed: review.audioAllowed === true, approved: true, targets });
   }
   if (!assets.length) throw new Error('Dogodek še nima odobrenih medijev.');
   return JSON.stringify({ eventId: event, caption: caption.trim(), assets }, null, 2);

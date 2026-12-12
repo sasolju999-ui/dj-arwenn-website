@@ -2,28 +2,67 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const run = promisify(execFile);
 
-// A little room for rounding and AAC encoder padding below the platforms' 60 s cap.
-const STORY_MAX = 59.9;
+export const PROMOTION_MAX = 29.9;
 const MAX_VIDEO_BYTES = 100_000_000;
+const MIN_VIDEO_SECONDS = 3;
 
-export function storyRanges(duration) {
-  if (!Number.isFinite(duration) || duration < 3) throw Error('Story video must be at least 3 seconds');
-  const units = Math.ceil(duration * 1_000_000);
-  const count = Math.ceil(units / (STORY_MAX * 1_000_000));
+const seconds = value => Math.round(value * 1_000_000) / 1_000_000;
+
+export function promotionRanges(duration, scores = []) {
+  if (!Number.isFinite(duration) || duration < MIN_VIDEO_SECONDS) throw Error('Promotion requires at least 3 seconds');
+  if (duration <= PROMOTION_MAX) return [{ start: 0, length: duration }];
+  if (duration >= 45 && duration <= 2 * PROMOTION_MAX) {
+    const midpoint = seconds(duration / 2);
+    return [{ start: 0, length: midpoint }, { start: midpoint, length: seconds(duration - midpoint) }];
+  }
+  const count = duration < 45 ? 1 : 2;
+  const section = duration / count;
   return Array.from({ length: count }, (_, index) => {
-    const start = Math.round(units * index / count);
-    const end = Math.round(units * (index + 1) / count);
-    return { start: start / 1_000_000, length: (end - start) / 1_000_000 };
+    const first = index * section;
+    const last = first + section - PROMOTION_MAX;
+    const candidates = Array.from({ length: 5 }, (_, step) => first + (last - first) * step / 4);
+    const ranked = candidates.map(start => {
+      const samples = scores.filter(point => point.time >= start && point.time < start + PROMOTION_MAX);
+      const score = samples.length ? samples.reduce((sum, point) => sum + point.value, 0) / samples.length : 0;
+      return { start, score };
+    });
+    ranked.sort((a, b) => b.score - a.score || Math.abs(a.start - (first + last) / 2) - Math.abs(b.start - (first + last) / 2));
+    return { start: seconds(ranked[0].start), length: PROMOTION_MAX };
   });
+}
+
+// Sample luminance and motion to rank usable footage. Editorial review still checks
+// the subject, any children, audio rights and the logo placement throughout the cut.
+async function visualScores(file, duration) {
+  const width = 32, height = 18, frameSize = width * height;
+  const interval = Math.max(1, Math.ceil(duration / 240));
+  const { stdout } = await run('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-an',
+    '-vf', 'fps=1/' + interval + ',scale=' + width + ':' + height + ',format=gray',
+    '-threads', '1', '-f', 'rawvideo', 'pipe:1'
+  ], { encoding: 'buffer', windowsHide: true });
+  const result = [];
+  for (let offset = 0; offset + frameSize <= stdout.length; offset += frameSize) {
+    let light = 0, motion = 0;
+    for (let pixel = 0; pixel < frameSize; pixel++) {
+      const level = stdout[offset + pixel];
+      light += level;
+      if (offset) motion += Math.abs(level - stdout[offset + pixel - frameSize]);
+    }
+    const exposure = Math.max(0, 1 - Math.abs(light / frameSize - 122) / 122);
+    const movement = Math.min(1, motion / frameSize / 16);
+    result.push({ time: offset / frameSize * interval, value: exposure * (0.65 + 0.35 * movement) });
+  }
+  return result;
 }
 
 async function probe(file) {
   const { stdout } = await run('ffprobe', [
     '-v', 'error', '-show_entries',
-    'format=duration:stream=codec_name,codec_type,width,height,pix_fmt,field_order,avg_frame_rate',
+    'format=duration:stream=codec_name,codec_type,width,height,pix_fmt,field_order,avg_frame_rate,sample_rate,channels',
     '-of', 'json', file
   ], { windowsHide: true });
   const result = JSON.parse(stdout);
@@ -44,78 +83,79 @@ function frameRate(video) {
   return frames / seconds;
 }
 
-function reelChecks(item, media) {
-  const warnings = [];
-  if (!(media.duration >= 3 && media.duration <= 90)) warnings.push('Za skupni FB/IG Reel je potrebnih 3–90 sekund.');
-  if (media.video?.codec_name !== 'h264' || media.video?.pix_fmt !== 'yuv420p' ||
-      media.video?.field_order !== 'progressive' || media.audio?.codec_name !== 'aac') {
-    warnings.push('Preveri kodek H.264 in zvok AAC.');
+async function promotionParts(item, file, stage, original) {
+  const logo = new URL('../assets/dj-arwenn-logo-transparent.png', import.meta.url);
+  const logoPath = fileURLToPath(logo);
+  const scores = original.duration > PROMOTION_MAX && (original.duration < 45 || original.duration > 2 * PROMOTION_MAX)
+    ? await visualScores(file, original.duration) : [];
+  const ranges = promotionRanges(original.duration, scores);
+  const parts = [];
+  for (const [index, range] of ranges.entries()) {
+    const name = item.id + '-' + String(index + 1).padStart(2, '0') + '.mp4';
+    const destination = path.join(stage, 'promotions', name);
+    const audio = item.audioAllowed && original.audio;
+    const copyAudio = audio?.codec_name === 'aac' && Number(audio.sample_rate) <= 48000 &&
+      audio.channels <= 2 && range.start === 0 && range.length === original.duration && range.length < PROMOTION_MAX - .15;
+    // Leave room for frame and AAC container rounding at the published cap.
+    const limit = Math.min(range.length, PROMOTION_MAX - .06);
+    await run('ffmpeg', ['-nostdin', '-v', 'error', '-ss', String(range.start), '-i', file, '-i', logoPath,
+      '-t', String(limit), '-filter_complex_threads', '2',
+      '-filter_complex',
+      '[0:v]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1[base];' +
+      '[1:v]scale=294:-2[logo];[base][logo]overlay=(W-w)/2:H-h-440[out]',
+      '-map', '[out]', ...(audio ? ['-map', '0:a:0'] : ['-an']),
+      '-c:v', 'libx264', '-preset', 'fast', '-crf', '18', '-maxrate', '10M', '-bufsize', '20M',
+      '-pix_fmt', 'yuv420p', '-r', '30', '-g', '60', '-flags', '+cgop',
+      ...(audio ? (copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2']) : []),
+      '-map_metadata', '-1', '-movflags', '+faststart', '-use_editlist', '0', '-threads', '4', destination
+    ], { windowsHide: true });
+    const output = await probe(destination);
+    if (!dimensions(output.video) || output.video.codec_name !== 'h264' || output.video.pix_fmt !== 'yuv420p' ||
+        output.video.field_order !== 'progressive' || frameRate(output.video) !== 30 ||
+        Boolean(output.audio) !== Boolean(audio) || (audio && output.audio.codec_name !== 'aac') ||
+        !(output.duration >= MIN_VIDEO_SECONDS && output.duration <= PROMOTION_MAX) ||
+        Math.abs(output.duration - range.length) > .15 || output.bytes > MAX_VIDEO_BYTES) {
+      throw Error('Incompatible promotion segment for ' + item.id);
+    }
+    parts.push({ path: 'promotions/' + name, start: range.start, length: output.duration, audio: Boolean(output.audio) });
   }
-  if (!(frameRate(media.video) >= 24 && frameRate(media.video) <= 60)) warnings.push('Preveri hitrost sličic (24–60).');
-  if (Math.abs(item.duration - media.duration) > 1) warnings.push('Trajanje se razlikuje od izvoza odobritev.');
-  return warnings;
+  return parts;
 }
 
 export async function prepareSocial(plan, stage) {
   const folder = path.join(stage, 'stories');
-  if (plan.stories.length) await mkdir(folder);
-  for (const item of plan.stories) {
+  if (plan.stories.some(item => item.kind === 'image')) await mkdir(folder);
+  const videos = [...plan.stories.filter(item => item.kind === 'video'), ...plan.reels];
+  if (videos.length) await mkdir(path.join(stage, 'promotions'));
+  for (const item of plan.stories.filter(item => item.kind === 'image')) {
     const ext = path.extname(item.file).toLowerCase();
     const file = path.join(stage, 'media', item.id + ext);
-    if (item.kind === 'image') {
-      const media = await probe(file);
-      if (/^\.jpe?g$/.test(ext) && media.video?.codec_name === 'mjpeg' && media.bytes <= 4_000_000) {
-        item.parts = [{ path: 'media/' + item.id + ext }];
-      } else {
-        const name = item.id + '.jpg';
-        const destination = path.join(folder, name);
-        await run('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-frames:v', '1',
-          '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2',
-          '-map_metadata', '-1', '-q:v', '3', '-threads', '1', destination], { windowsHide: true });
-        if ((await stat(destination)).size > 4_000_000) throw Error('Story image exceeds 4 MB for ' + item.id);
-        item.parts = [{ path: 'stories/' + name }];
-      }
-      item.status = 'ready-for-review';
-      continue;
-    }
-    const original = await probe(file);
-    if (!(original.duration >= 3) || Math.abs(item.duration - original.duration) > 1 || !original.video) {
-      item.status = 'needs-video-review';
-      continue;
-    }
-    const ranges = storyRanges(original.duration);
-    const fps = frameRate(original.video);
-    const profile = dimensions(original.video) && original.video.codec_name === 'h264' &&
-      original.video.pix_fmt === 'yuv420p' && original.video.field_order === 'progressive' &&
-      original.audio?.codec_name === 'aac' && fps >= 23 && fps <= 60 && original.bytes <= MAX_VIDEO_BYTES;
-    if (ranges.length === 1 && profile) {
-      item.parts = [{ path: 'media/' + item.id + ext, start: 0, length: original.duration }];
+    const media = await probe(file);
+    if (/^\.jpe?g$/.test(ext) && media.video?.codec_name === 'mjpeg' && media.bytes <= 4_000_000) {
+      item.parts = [{ path: 'media/' + item.id + ext }];
     } else {
-      item.parts = [];
-      for (const [index, range] of ranges.entries()) {
-        const name = item.id + '-' + String(index + 1).padStart(2, '0') + '.mp4';
-        const destination = path.join(folder, name);
-        await run('ffmpeg', ['-nostdin', '-v', 'error', '-ss', String(range.start), '-i', file,
-          '-t', String(range.length), '-map', '0:v:0', '-map', '0:a:0?',
-          '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2',
-          '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-maxrate', '10M', '-bufsize', '20M',
-          '-pix_fmt', 'yuv420p', '-r', '30', '-g', '60', '-flags', '+cgop',
-          '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
-          '-map_metadata', '-1', '-movflags', '+faststart', '-use_editlist', '0', '-threads', '4', destination
-        ], { windowsHide: true });
-        const part = await probe(destination);
-        if (!dimensions(part.video) || !(part.duration >= 3 && part.duration <= 60) ||
-            Math.abs(part.duration - range.length) > .25 || part.bytes > MAX_VIDEO_BYTES) {
-          throw Error('Incompatible Story segment for ' + item.id);
-        }
-        item.parts.push({ path: 'stories/' + name, ...range });
-      }
+      const name = item.id + '.jpg';
+      const destination = path.join(folder, name);
+      await run('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-frames:v', '1',
+        '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2',
+        '-map_metadata', '-1', '-q:v', '3', '-threads', '1', destination], { windowsHide: true });
+      if ((await stat(destination)).size > 4_000_000) throw Error('Story image exceeds 4 MB for ' + item.id);
+      item.parts = [{ path: 'stories/' + name }];
     }
     item.status = 'ready-for-review';
   }
-  for (const item of plan.reels) {
-    const media = await probe(path.join(stage, 'media', item.id + '.mp4'));
-    item.warnings = reelChecks(item, media);
-    item.status = item.warnings.length ? 'needs-video-review' : 'ready-for-review';
+  const prepared = new Map();
+  for (const item of videos) {
+    if (!prepared.has(item.id)) {
+      const file = path.join(stage, 'media', item.id + '.mp4');
+      const original = await probe(file);
+      if (!(original.duration >= MIN_VIDEO_SECONDS) || Math.abs(item.duration - original.duration) > 1 || !original.video) {
+        prepared.set(item.id, []);
+      } else {
+        prepared.set(item.id, await promotionParts(item, file, stage, original));
+      }
+    }
+    item.parts = prepared.get(item.id);
+    item.status = item.parts.length ? 'ready-for-review' : 'needs-video-review';
   }
 }

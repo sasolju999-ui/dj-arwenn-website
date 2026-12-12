@@ -28,7 +28,7 @@
     <h1>DJ Arwenn · Pregled vsebin</h1>
     <div class="bar">
       <label>Dogodek<select id="event"></select></label>
-      <label>Različica<select id="version"><option value="">Vse</option><option value="original">Originali</option><option value="edited">Obdelani</option></select></label>
+      <label>Različica<select id="version"><option value="">Vse</option><option value="original">Originali</option><option value="edited">Obdelani</option><option value="promo">Promocijski odseki</option></select></label>
       <label>Mesec arhiva<select id="month"></select></label>
       <label>Iskanje<input id="search" type="search" placeholder="Ime ali ID"></label>
       <button id="refresh" type="button">Osveži</button>
@@ -135,7 +135,7 @@
       const heading = document.createElement('h2');
       heading.textContent = item.name;
       const meta = document.createElement('small');
-      meta.textContent = [item.version === 'edited' ? 'Obdelana različica' : item.version === 'original' ? 'Original' : item.month,
+      meta.textContent = [({edited:'Obdelana različica', original:'Original', promo:'Promocijski odsek'})[item.version] || item.month,
         item.kind === 'video' && item.duration ? Math.round(item.duration) + ' s' : '',
         item.duplicateOf ? 'Enak SHA-256 kot ' + item.duplicateOf : '', item.quality || ''].filter(Boolean).join(' · ');
       article.append(heading, meta);
@@ -169,7 +169,8 @@
         const select = document.createElement('select');
         select.replaceChildren(...Object.entries(decisions).map(([key, text]) => option(key, text)));
         select.value = item.review?.[key] || 'pending';
-        if (item.kind !== 'video' && key === 'reel') select.disabled = true;
+        if ((item.kind !== 'video' && key === 'reel') ||
+            (item.version === 'promo' && ['gallery', 'facebook'].includes(key))) select.disabled = true;
         label.append(select);
         fields.append(label);
         return [key, select];
@@ -180,6 +181,21 @@
       notes.maxLength = 2000;
       notes.value = item.review?.notes || '';
       label.append(notes);
+      const audioLabel = document.createElement('label');
+      const audio = document.createElement('input');
+      audio.type = 'checkbox';
+      audio.checked = item.review?.audioAllowed === true;
+      audio.disabled = item.kind !== 'video' || item.version === 'promo';
+      audioLabel.hidden = audio.disabled;
+      audioLabel.append(audio, 'Originalni zvok je dovoljen za promocijo');
+      const visualLabel = document.createElement('label');
+      const visual = document.createElement('input');
+      visual.type = 'checkbox';
+      visual.checked = item.review?.visualChecked === true;
+      visual.disabled = item.version !== 'promo';
+      visualLabel.hidden = visual.disabled;
+      visualLabel.append(visual, 'Celoten odsek je pregledan. Otroci niso vidni. Logotip in pravice so preverjeni.');
+      const editable = [...selections.map(([, field]) => field), notes, audio, visual];
       const save = document.createElement('button');
       save.type = 'button';
       save.textContent = item.sha ? 'Shrani odločitev' : 'Čakam na SHA-256';
@@ -188,10 +204,10 @@
       outcome.setAttribute('role','status');
       save.onclick = () => {
         save.disabled = true;
-        [...selections.map(([, field]) => field), notes].forEach(field => { field.dataset.wasDisabled = String(field.disabled); field.disabled = true; });
+        editable.forEach(field => { field.dataset.wasDisabled = String(field.disabled); field.disabled = true; });
         const restore = () => {
           save.disabled = false;
-          [...selections.map(([, field]) => field), notes].forEach(field => { field.disabled = field.dataset.wasDisabled === 'true'; });
+          editable.forEach(field => { field.disabled = field.dataset.wasDisabled === 'true'; });
         };
         const decision = Object.fromEntries(selections.map(([key, field]) => [key, field.value]));
         google.script.run.withFailureHandler(error => {
@@ -203,9 +219,10 @@
           outcome.textContent = 'Odločitev je shranjena.';
           outcome.className = '';
           restore();
-        }).saveDecision(event, item.id, item.sha, item.review?.revision || '', {...decision, notes:notes.value});
+        }).saveDecision(event, item.id, item.sha, item.review?.revision || '',
+          {...decision, notes:notes.value, audioAllowed:audio.checked, visualChecked:visual.checked});
       };
-      article.append(fields, label, save, outcome);
+      article.append(fields, audioLabel, visualLabel, label, save, outcome);
       return article;
     }
 
