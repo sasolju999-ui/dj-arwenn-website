@@ -13,11 +13,11 @@ export function buildPlan(event) {
     if (!asset || !validId(asset.id) || seen.has(asset.id)) throw Error("Missing/duplicate asset ID");
     seen.add(asset.id);
     if (asset.approved !== true) { excluded.push(asset.id); continue; }
-    if (typeof asset.file !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_. -]{0,180}\.(jpg|jpeg|png|webp|mp4)$/i.test(asset.file) || asset.file.includes("..") || !/^[a-f0-9]{64}$/.test(asset.sha256 || "")) throw Error("Invalid approved asset metadata");
+    if (typeof asset.file !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_. -]{0,180}\.(jpg|jpeg|png|webp|mp4|mov|m4v|webm)$/i.test(asset.file) || asset.file.includes("..") || !/^[a-f0-9]{64}$/.test(asset.sha256 || "")) throw Error("Invalid approved asset metadata");
     if (hashes.has(asset.sha256)) throw Error("Duplicate approved content: " + asset.id);
     hashes.add(asset.sha256);
     if (!Array.isArray(asset.targets) || !asset.targets.length || new Set(asset.targets).size !== asset.targets.length || asset.targets.some(t => !["facebook","story","reel","gallery"].includes(t))) throw Error("Invalid approval targets");
-    const video = /\.mp4$/i.test(asset.file);
+    const video = /\.(mp4|mov|m4v|webm)$/i.test(asset.file);
     if (video && !(Number.isFinite(asset.duration) && asset.duration > 0)) throw Error("Missing video duration");
     if (!video && asset.targets.includes("reel")) throw Error("Reels require video");
     const item = {id:asset.id,file:asset.file,sha256:asset.sha256,kind:video?"video":"image",duration:video?asset.duration:null};

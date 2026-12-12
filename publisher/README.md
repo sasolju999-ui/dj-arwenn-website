@@ -44,3 +44,13 @@ Pri napaki najprej osveži stanje starega Metricool vnosa in preveri ročno obja
 Za pravila izbire odsekov, kontrolne vsote in pripravo paketa zaženi `node --test publisher/*.test.mjs`. Namestitev z Google računi, predvajanje v Driveu in preverjanje Metricool stanja so ločeni integracijski preizkusi.
 
 Viri omejitev: [Metricool — formati in omejitve](https://help.metricool.com/publishing-requirements-for-images-and-videos-from-metricool-vfc8n), [Metricool — API](https://help.metricool.com/basic-guide-for-api-integration-r97af), [Metricool — omejitve Meta API-ja](https://help.metricool.com/api-limitations-per-social-network-n7zlr).
+
+## Zasebna priprava iz Control Centra na Windows
+
+V zavihku Review Center izberi shranjeni dogodek, pripravi paket »Za montažo« in prenesi izvirnike s ponujenimi imeni. V računalniku z Node.js 20+ ter FFmpeg in FFprobe na poti zaženi:
+
+```powershell
+node publisher/control-center.mjs C:\Arwenn\intake.json C:\Arwenn\originali C:\Arwenn\pregled
+```
+
+Izhodna mapa mora biti nova in zunaj repozitorija ter mape izvirnikov. Orodje izmeri trajanja, preveri SHA-256, nato uporabi obstoječi Publisher za Story in Reel. Rezultat odpri v `preview.html`. Gre za zasebne kandidate, ki čakajo na pregled. Ob prekinitvi ponovi z istim paketom in novo izhodno mapo, če je bila prejšnja že dokončana. Računalnik mora biti med pripravo vključen. Prenos paketa in zagon na računalniku sta ročna. Ta korak ne spreminja galerijskih odobritev ali urnika objav.

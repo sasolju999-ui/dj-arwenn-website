@@ -147,7 +147,7 @@ export async function prepareSocial(plan, stage) {
   const prepared = new Map();
   for (const item of videos) {
     if (!prepared.has(item.id)) {
-      const file = path.join(stage, 'media', item.id + '.mp4');
+      const file = path.join(stage, 'media', item.id + path.extname(item.file).toLowerCase());
       const original = await probe(file);
       if (!(original.duration >= MIN_VIDEO_SECONDS) || Math.abs(item.duration - original.duration) > 1 || !original.video) {
         prepared.set(item.id, []);
