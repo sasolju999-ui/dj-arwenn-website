@@ -73,8 +73,7 @@ def stage(args):
     output = args.output.resolve()
     if output.exists() or output == repo or repo in output.parents:
         raise ValueError("Choose a new private output folder outside the repository.")
-    manifest = json.loads((repo / "gallery/data/manifest.json").read_text())
-    items = {item["id"]: item for item in manifest["items"]}
+    _, items = photos["load_catalog"](repo, args.registry)
     decisions = json.loads(args.decisions.read_text())
     ids = photos["approved_ids"](decisions)
     if not ids <= items.keys():
@@ -87,10 +86,16 @@ def stage(args):
         path = args.media / (id + ".mp4")
         if not path.is_file() or path.stat().st_size > 100_000_000:
             raise ValueError(f"{id}: MP4 missing or exceeds the Free upload limit.")
+        expected = items[id].get("webSha256")
+        if expected and event["file_sha"](path) != expected:
+            raise ValueError(f"{id}: video does not match the reviewed derivative.")
         with Image.open(args.posters / (id + ".webp")) as poster:
             if poster.format != "WEBP":
                 raise ValueError(f"{id}: expected a local WebP poster.")
             poster.verify()
+        expected_poster = items[id].get("posterSha256")
+        if expected_poster and event["file_sha"](args.posters / (id + ".webp")) != expected_poster:
+            raise ValueError(f"{id}: poster does not match the reviewed derivative.")
         streams = event["ffprobe"](path)["streams"]
         video = next((s for s in streams if s["codec_type"] == "video"), None)
         if not video or video["codec_name"] != "h264" or any(
@@ -99,7 +104,7 @@ def stage(args):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         stage_dir = Path(temp) / "prepared"
-        photos["stage"](repo, decisions, args.media, args.posters, stage_dir)
+        photos["stage"](repo, decisions, args.media, args.posters, stage_dir, args.registry)
         if args.upload_videos:
             import shutil
             catalog = stage_dir / "gallery/data/manifest.json"
@@ -113,10 +118,10 @@ def stage(args):
                 thumb = f"gallery/posters/{id}.webp"
                 (stage_dir / thumb).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(args.posters / (id + ".webp"), stage_dir / thumb)
-                by_id[id].update(approved=True, cloudinary=source, posterPath=thumb)
+                by_id[id] = {**items[id], "approved": True, "cloudinary": source, "posterPath": thumb}
                 with (stage_dir / ".assetsignore").open("a") as rules:
                     rules.write("!" + thumb + "\n")
-            catalog.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n")
+            catalog.write_text(json.dumps(photos["public_manifest"](merged, by_id.values()), ensure_ascii=False, indent=2) + "\n")
         stage_dir.rename(output)
     print(f"Video candidates ready: {len(videos)}. Uploaded: {len(videos) if args.upload_videos else 0}.")
     print(f"Exact duplicates retained in the private catalog: {len(ids - unique_ids)}.")
@@ -126,6 +131,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("decisions", "media", "posters", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--registry", type=Path, help="Private full catalog with stable candidate IDs")
     parser.add_argument("--upload-videos", action="store_true")
     args = parser.parse_args()
     try:

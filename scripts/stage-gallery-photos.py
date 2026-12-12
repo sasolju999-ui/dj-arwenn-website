@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stage explicitly approved photos for a gallery review branch."""
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -22,7 +23,26 @@ def approved_ids(decisions):
             if isinstance(decision, dict) and decision.get("status") == "approved"}
 
 
-def stage(repo, decisions, photos, posters, output):
+def load_catalog(repo, registry=None):
+    public = json.loads((repo / "gallery/data/manifest.json").read_text())
+    items = {}
+    if registry is not None:
+        private = json.loads(registry.read_text())
+        items = {item["id"]: item for item in private["items"]}
+    for item in public["items"]:
+        items[item["id"]] = {**items.get(item["id"], {}), **item}
+    return public, items
+
+
+def public_manifest(manifest, items):
+    fields = {"id", "type", "source", "year", "month", "duration", "approved",
+              "hosted", "posterPath", "mediaPath", "cloudinary", "youtubeId", "socialUrl"}
+    published = [{key: value for key, value in item.items() if key in fields}
+                 for item in items if item.get("approved") is True]
+    return {**manifest, "items": published, "count": len(published)}
+
+
+def stage(repo, decisions, photos, posters, output, registry=None):
     ids = approved_ids(decisions)
     if not all(re.fullmatch(r"[0-9]{4}", value) for value in ids):
         raise ValueError("An approved record has an invalid archive ID.")
@@ -32,8 +52,7 @@ def stage(repo, decisions, photos, posters, output):
     if output.exists() or output == repo or repo in output.parents:
         raise ValueError("Choose a new staging directory outside the repository.")
 
-    manifest = json.loads((repo / "gallery/data/manifest.json").read_text())
-    items = {item["id"]: item for item in manifest["items"]}
+    manifest, items = load_catalog(repo, registry)
     if not ids <= items.keys():
         raise ValueError("An approval refers to an ID missing from the catalog.")
     photo_ids = sorted(value for value in ids if items[value]["type"] == "image")
@@ -68,11 +87,16 @@ def stage(repo, decisions, photos, posters, output):
                     if image.format != "WEBP":
                         raise ValueError(f"{value} is missing the expected WebP derivative.")
                     image.verify()
+                expected_hash = item.get("posterSha256" if key == "posterPath" else "webSha256")
+                if expected_hash:
+                    with src.open("rb") as stream:
+                        if hashlib.file_digest(stream, "sha256").hexdigest() != expected_hash:
+                            raise ValueError(f"{value} does not match the reviewed WebP derivative.")
                 dst = staging / path
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
 
-        catalog.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+        catalog.write_text(json.dumps(public_manifest(manifest, items.values()), ensure_ascii=False, indent=2) + "\n")
         (staging / ".assetsignore").write_text("\n".join(rules) + "\n")
         staging.rename(output)
     print(f"Prepared {len(photo_ids)} approved photographs and {len(photo_ids)} matching WebP previews.")
@@ -84,9 +108,10 @@ def main():
     parser.add_argument("--photos", type=Path, required=True)
     parser.add_argument("--posters", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--registry", type=Path, help="Private full catalog with stable candidate IDs")
     args = parser.parse_args()
     stage(Path(__file__).resolve().parents[1], json.loads(args.decisions.read_text()),
-          args.photos, args.posters, args.output)
+          args.photos, args.posters, args.output, args.registry)
 
 
 if __name__ == "__main__":

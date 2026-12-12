@@ -196,15 +196,18 @@
   fetch('gallery/data/manifest.json').then(response => {if(!response.ok)throw Error('HTTP '+response.status);return response.json();})
     .then(manifest => {
       if (!manifest || !Array.isArray(manifest.items)) throw Error('Neveljaven katalog');
-      const archive = manifest.items
-        .filter(item => item && typeof item.id === 'string' && /^\d{4}$/.test(item.id) && ['video','image'].includes(item.type))
-        .map(item => ({ ...item, collection: 'archive' }));
-      state.items = [...websitePhotos, ...archive];
       state.assetBase = mediaBase(manifest.mediaBaseUrl);
-      const available = archive.filter(item => getPath(item,'media') || socialLink(item) || youtubeId(item)).length;
-      $('gallery-notice').textContent = 'Spletna galerija: ' + websitePhotos.length + ' odobrenih fotografij. Instagram arhiv: ' + archive.length + ' zapisov, od tega ' + available + ' z odobrenim spletnim virom.';
+      const available = manifest.items
+        .filter(item => item?.approved === true && typeof item.id === 'string' &&
+          /^\d{4}$/.test(item.id) && ['video', 'image'].includes(item.type))
+        .filter(item => getPath(item, 'media') || socialLink(item) || youtubeId(item))
+        .map(item => ({ ...item, collection: item.source === 'event' ? 'event' : 'archive' }));
+      state.items = [...available.filter(item => item.collection === 'event'), ...websitePhotos,
+        ...available.filter(item => item.collection === 'archive')];
+      $('gallery-notice').textContent = '';
+      $('gallery-notice').hidden = true;
       applyFilters();
     }).catch(() => {
-      $('gallery-notice').textContent = 'Popisa Instagram arhiva trenutno ni mogoče naložiti. Odobrene fotografije so še vedno na voljo.';
+      $('gallery-notice').textContent = 'Dodatnih utrinkov trenutno ni mogoče naložiti.';
     });
 })();

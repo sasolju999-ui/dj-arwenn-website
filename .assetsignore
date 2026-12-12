@@ -29,3 +29,17 @@ gallery/*
 !gallery/data/
 gallery/data/*
 !gallery/data/manifest.json
+
+# Individually approved archive photos
+!gallery/media/
+gallery/media/*
+!gallery/posters/
+gallery/posters/*
+!gallery/posters/0448.webp
+!gallery/media/0448.webp
+!gallery/posters/0449.webp
+!gallery/media/0449.webp
+!gallery/posters/0450.webp
+!gallery/media/0450.webp
+!gallery/posters/0451.webp
+!gallery/media/0451.webp

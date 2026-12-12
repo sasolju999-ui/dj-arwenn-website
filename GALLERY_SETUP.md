@@ -37,8 +37,8 @@ Obstoječa sekcija s povezavami na Facebook, Instagram in Linktree ostane.
 
 Za lokalni pregled iz korena repozitorija zaženi `python3 -m http.server 8000`
 in odpri `http://localhost:8000/galerija.html`. Predogled prikazuje
-isto odobreno izbiro 18 spletnih fotografij kot domača stran in popis
-433 Instagram medijev z obstoječimi arhivskimi ID-ji. Lokalni statični
+isto odobreno izbiro 18 spletnih fotografij kot domača stran in dodatne
+odobrene medije. Arhivski ID-ji in kandidati so v zasebnem popisu. Lokalni statični
 strežnik ne vključuje rezervacijskega API-ja.
 
 Zasebne sličice pripravi zunaj spletnega repozitorija. Oba originalna
@@ -70,6 +70,7 @@ obdrži zunaj javnega repozitorija. Pripravi mapo za pregled sprememb:
 
 ```sh
 python3 scripts/stage-gallery-photos.py \
+  --registry /zasebno/gallery-manifest-private.json \
   --decisions /zasebno/odlocitve.json \
   --photos /zasebno/galerija/media \
   --posters /zasebno/galerija/posters \
@@ -172,20 +173,20 @@ node --test integrations/gallery-quota/worker.test.mjs
    `--source`, `--output`, `--month YYYYMM`, `--manifest` in
    `--inventory`. Kot prvi zasebni popis uporabi `01_VSI_MEDIJI.csv`,
    pozneje pa zadnji izvoženi `event-inventory-private.csv`. Za manifest
-   uporabi zadnji katalog. Za vsak nastop izberi novo izhodno mapo.
+   uporabi zadnji zasebni katalog. Za vsak nastop izberi novo izhodno mapo.
 3. Izhod vsebuje nove ID-je, oznake enakih SHA-256, večje slike in sličice
    WebP, MP4 za predvajanje ter popis za zasebni pregled. Manifest doda
-   zapise s statusom nepotrjeno. Sanitizirani `manifest.json` je pripravljen
-   za pregled na razvojni veji v `gallery/data/manifest.json`. Izvorni popis
-   ostane zaseben, originali pa ostanejo v vhodni mapi.
+   zapise s statusom nepotrjeno. Razširjeni manifest in izvorni popis
+   shrani zasebno. Originali ostanejo v vhodni mapi.
 4. Preglej celotne posnetke, vidne goste in otroke ter zvok in dovoljenja.
    V zasebnem mobilnem pregledovalniku potrdi posamezne medije (ali izbor
    v prednostnem pogledu) in izvozi odločitve.
-5. Po uvozu manifesta novih kandidatov na razvojno vejo uporabi
-   `scripts/stage-gallery-approved.py --decisions ... --media ... --posters ... --output ...`.
+5. Uporabi `scripts/stage-gallery-approved.py --registry ... --decisions ... --media ... --posters ... --output ...`.
    Privzeto pripravi WebP in preveri videe. Dvojniki ostanejo v zasebnem
    arhivu. `--upload-videos` uporabi šele po odobritvi videov in po
    zagonu zasebnega nadzora kvote. Skripta preveri kvoto pred vsakim
    novim videom, uporabi stabilne ID-je in onemogoči prepisovanje.
-   Na razvojno vejo prenesi samo izrecno potrjene datoteke in preverjene
-   spremembe manifesta. Končna potrditev produkcije je ločen korak.
+   Na razvojno vejo prenesi samo izrecno potrjene datoteke in izhodni
+   `gallery/data/manifest.json` z odobrenimi zapisi. Zasebni register ni
+   del javne veje ali statičnih sredstev. Končna potrditev produkcije je
+   ločen korak.
