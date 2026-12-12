@@ -107,3 +107,27 @@ test("hourly check records one threshold notice and fails closed when provider r
   assert.equal((await admin()).uploadsAllowed, false);
   assert.equal((await admin()).playbackAllowed, false);
 });
+
+test("the administrative email test calls the bridge without changing quota state", async t => {
+  const secret = "local-test-token".repeat(4);
+  const url = "https://script.google.com/macros/s/fixture/exec";
+  const env = {
+    GALLERY_ADMIN_TOKEN: secret, GALLERY_MAIL_URL: url, GALLERY_MAIL_TOKEN: secret
+  };
+  const sent = t.mock.method(globalThis, "fetch", async (destination, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(destination, url);
+    assert.equal(body.token, secret);
+    assert.equal(body.test, true);
+    assert.equal(body.threshold, undefined);
+    return Response.json({ ok: true, id: body.id });
+  });
+  const request = token => new Request("https://test.local/test-mail", {
+    method: "POST", headers: token ? { Authorization: "Bearer " + token } : {}
+  });
+  assert.equal((await worker.fetch(request(), env)).status, 404);
+  const response = await worker.fetch(request(secret), env);
+  assert.equal(response.status, 200);
+  assert.match((await response.json()).id, /^[0-9a-f-]{36}$/);
+  assert.equal(sent.mock.callCount(), 1);
+});

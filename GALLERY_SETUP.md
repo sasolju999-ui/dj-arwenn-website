@@ -131,7 +131,10 @@ Gmail most. Skrivnosti vnesi v nadzorni plošči ali prek `wrangler secret put`.
 - `GET /admin` vrne urejeno meritev, dovoljenja in število čakajočih obvestil.
 - `POST /check` sproži preverjanje pred urnim rokom. `POST /resume` po sveži
   meritvi ročno sprosti vsak ukrep, katerega prag ni več dosežen.
-- Vsi trije postopki zahtevajo glavo `Authorization: Bearer` z zasebno
+- `POST /test-mail` pošlje namensko testno sporočilo na nastavljen naslov.
+  Potrdi prejem v predalu z neponovljivim ID-jem iz odgovora. Preizkus ne
+  spreminja porabe, pragov ali dovoljenj za predvajanje.
+- Ti postopki zahtevajo glavo `Authorization: Bearer` z zasebno
   skrivnostjo. `GET /status` vrne samo dovoljenje za predvajanje.
 - Pri 70 % se pošlje opozorilo, pri 85 % se ustavi nadzorovani uvoz in pri
   95 % predvajanje v galeriji. Napaka pri meritvi ali vzorec, starejši od

@@ -150,8 +150,13 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path === "/status" && request.method === "GET") return quota(env).fetch(request);
-    if (!["/admin", "/resume", "/check"].includes(path) ||
+    if (!["/admin", "/resume", "/check", "/test-mail"].includes(path) ||
         !takeToken(request, env.GALLERY_ADMIN_TOKEN)) return json({ error: "not_found" }, 404);
+    if (path === "/test-mail" && request.method === "POST") {
+      const id = crypto.randomUUID();
+      const sent = await sendNotice(env, { id, test: true });
+      return json({ ok: sent, id }, sent ? 200 : 503);
+    }
     return quota(env).fetch(request);
   },
   scheduled(_event, env, ctx) {

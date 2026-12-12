@@ -10,8 +10,10 @@ function doPost(event) {
   if (!body || typeof body.token !== 'string' || body.token.length !== token.length) return reply_(false);
   let diff = 0;
   for (let i = 0; i < token.length; i++) diff |= token.charCodeAt(i) ^ body.token.charCodeAt(i);
-  if (diff || !/^[0-9a-f-]{36}$/.test(body.id) || ![70, 85, 95].includes(body.threshold) ||
-      !Number.isFinite(body.percent) || body.percent < body.threshold) return reply_(false);
+  if (diff || !/^[0-9a-f-]{36}$/.test(body.id)) return reply_(false);
+  const test = body.test === true;
+  if (!test && (![70, 85, 95].includes(body.threshold) ||
+      !Number.isFinite(body.percent) || body.percent < body.threshold)) return reply_(false);
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return reply_(false);
@@ -27,8 +29,13 @@ function doPost(event) {
       85: 'Nova nalaganja prek nadzorovanega uvoza so ustavljena.',
       95: 'Predvajanje prek galerije je začasno izklopljeno.'
     };
-    MailApp.sendEmail(recipient, 'DJ Arwenn | Cloudinary Free ' + body.threshold + ' %',
-      'Zabeležena poraba: ' + body.percent.toFixed(2) + ' %.\n' + messages[body.threshold]);
+    if (test) {
+      MailApp.sendEmail(recipient, 'DJ Arwenn | Preizkus dostave opozoril',
+        'Testno sporočilo. Konto porabe in stanje galerije se pri tem preizkusu ne spremenita.\nID: ' + body.id);
+    } else {
+      MailApp.sendEmail(recipient, 'DJ Arwenn | Cloudinary Free ' + body.threshold + ' %',
+        'Zabeležena poraba: ' + body.percent.toFixed(2) + ' %.\n' + messages[body.threshold]);
+    }
     return reply_(true, body.id);
   } catch (_) {
     return reply_(false);
