@@ -108,7 +108,9 @@ switch ($Action) {
             }
         }
         try {
-            & node (Join-Path $PSScriptRoot 'studio-benchmark.mjs') $Source $Report
+            $EncoderOptions = @()
+            if ($EnableNvenc) { $EncoderOptions += '--nvenc' }
+            & node (Join-Path $PSScriptRoot 'studio-benchmark.mjs') $Source $Report @EncoderOptions
             if ($LASTEXITCODE -ne 0) { throw 'Primerjalni izvoz ni uspel.' }
         } finally { Stop-Job $Sampler; Remove-Job $Sampler }
         Write-Output $Report, $Samples

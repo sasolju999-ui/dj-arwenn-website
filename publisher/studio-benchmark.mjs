@@ -8,8 +8,8 @@ import {prepareControlCenter} from './control-center.mjs';
 import {testNvenc} from './story-media.mjs';
 
 const run=promisify(execFile);
-const [input,resultFile]=process.argv.slice(2);
-if(!input||!resultFile) throw Error('Uporaba: node publisher/studio-benchmark.mjs zasebni-posnetek.mp4 rezultat.json');
+const [input,resultFile,encoderOption,...otherOptions]=process.argv.slice(2);
+if(!input||!resultFile||otherOptions.length||(encoderOption&&encoderOption!=='--nvenc')) throw Error('Uporaba: node publisher/studio-benchmark.mjs zasebni-posnetek.mp4 rezultat.json [--nvenc]');
 const ext=path.extname(input).toLowerCase();
 if(!['.mp4','.mov','.webm','.m4v'].includes(ext)) throw Error('Izberi podprt video.');
 const root=await mkdtemp(path.join(tmpdir(),'arwenn-benchmark-'));
@@ -24,7 +24,8 @@ try {
   const manifest=path.join(root,'intake.json');
   await writeFile(manifest,JSON.stringify({version:1,mode:'review-candidates',eventId:'benchmark',
     caption:'Lokalni preizkus',assets:[{id,file:name,sha256,audioAllowed:true}]}));
-  const hasNvenc=await testNvenc();
+  const nvencRequested=encoderOption==='--nvenc';
+  const hasNvenc=nvencRequested?await testNvenc():null;
   const results=[];
   for(const encoder of ['libx264',...(hasNvenc?['h264_nvenc']:[])]) {
     const destination=path.join(root,encoder);
@@ -44,5 +45,5 @@ try {
       comparison.push({part:part.path.split('/').at(-1),ssimVsCpu:Number(stderr.match(/All:([\d.]+)/)?.[1])||null});
     }
   }
-  await writeFile(resultFile,JSON.stringify({availableThreads:availableParallelism(),hasNvenc,results,comparison},null,2));
+  await writeFile(resultFile,JSON.stringify({availableThreads:availableParallelism(),nvencRequested,hasNvenc,results,comparison},null,2));
 } finally { await rm(root,{recursive:true,force:true}); }
