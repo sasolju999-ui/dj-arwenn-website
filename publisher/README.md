@@ -54,3 +54,11 @@ node publisher/control-center.mjs C:\Arwenn\intake.json C:\Arwenn\originali C:\A
 ```
 
 Izhodna mapa mora biti nova in zunaj repozitorija ter mape izvirnikov. Orodje izmeri trajanja, preveri SHA-256, nato uporabi obstoječi Publisher za Story in Reel. Rezultat odpri v `preview.html`. Gre za zasebne kandidate, ki čakajo na pregled. Ob prekinitvi ponovi z istim paketom in novo izhodno mapo, če je bila prejšnja že dokončana. Računalnik mora biti med pripravo vključen. Prenos paketa in zagon na računalniku sta ročna. Ta korak ne spreminja galerijskih odobritev ali urnika objav.
+
+## Zasebni montažni izvajalec Control Centra
+
+`node publisher/studio-runner.mjs` uporablja obstoječi Publisher za video, lokalni FFmpeg za zmerno korekcijo fotografij in FFprobe za tehnično analizo. Potrebuje Node.js 20 ali novejši ter `ffmpeg` in `ffprobe` v sistemski poti. Prek zasebne čakalne vrste prevzame opravilo, preveri SHA-256 izvirnika in vrne tehnično preverjene izpeljanke za ročni pregled. Svetlost in ostrina sta tehnična približka. Zasebnost, prisotnost otrok, pravice do zvoka in ustreznost kadra se preverijo pred odobritvijo.
+
+Pred nastavitvijo na Windows morata biti nameščena združljiva različica Centra in namenski strežniški ključ. Procesu posreduj `ARWENN_SITES_SERVICE_TOKEN` in `ARWENN_STUDIO_RUNNER_KEY` prek zaščitene konfiguracije Windows računa. Skrivnosti ne sodijo v repozitorij, ukazno vrstico, argumente načrtovanega opravila ali dnevnik. Za reden zagon uporabi Windows Task Scheduler ob prijavi in vključi ponovni zagon ob napaki. Opravila počakajo, ko je računalnik ugasnjen, v spanju ali brez povezave. Izvajalec uporablja mapo začasnih datotek in svojo delovno kopijo odstrani po zaključku običajnega izvajanja tudi ob napaki. Ob nasilni prekinitvi procesa lahko mapa ostane za ročni pregled.
+
+`node --test publisher/studio-runner.test.mjs` z namenskim gradivom preveri pot od sprejetega opravila do fotografije oziroma videoizpeljanke in zavrnitev izvirnika brez veljavne kontrolne vsote.
