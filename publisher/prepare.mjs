@@ -68,7 +68,7 @@ function previewPage(plan) {
     section("Reelsi", plan.reels) + section("Celotni mediji za galerijo", plan.gallery, true) + '</main></html>';
 }
 
-export async function prepare(manifest, source, output, { social = false } = {}) {
+export async function prepare(manifest, source, output, { social = false, encoding } = {}) {
   const plan = buildPlan(JSON.parse(await readFile(manifest, "utf8")));
   const sourceRoot = await realpath(source);
   const out = path.resolve(output);
@@ -105,7 +105,7 @@ export async function prepare(manifest, source, output, { social = false } = {})
         await copyFile(sourceFile, target);
       }
     }
-    if (social) await prepareSocial(plan, stage);
+    if (social) await prepareSocial(plan, stage, encoding);
     await writeFile(path.join(stage,"caption.txt"),plan.facebook.caption+"\n","utf8");
     await writeFile(path.join(stage,"plan.json"),JSON.stringify(plan,null,2)+"\n","utf8");
     await writeFile(path.join(stage,"preview.html"),previewPage(plan),"utf8");

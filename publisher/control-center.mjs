@@ -12,7 +12,7 @@ const eventPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const videoTypes = new Set(['mp4','mov','m4v','webm']);
 const supportedTypes = new Set(['jpg','jpeg','png','webp',...videoTypes]);
 
-export async function prepareControlCenter(manifest, originals, destination) {
+export async function prepareControlCenter(manifest, originals, destination, encoding) {
   const request = JSON.parse((await readFile(manifest,'utf8')).replace(/^\uFEFF/,''));
   if (!request || request.version !== 1 || request.mode !== 'review-candidates' ||
       !eventPattern.test(request.eventId || '') || typeof request.caption !== 'string' ||
@@ -46,7 +46,7 @@ export async function prepareControlCenter(manifest, originals, destination) {
   try {
     const enriched = path.join(temp,'manifest.json');
     await writeFile(enriched,JSON.stringify({eventId:request.eventId,caption:request.caption,assets}));
-    return await prepare(enriched,source,destination,{social:true});
+    return await prepare(enriched,source,destination,{social:true,encoding});
   } finally { await rm(temp,{recursive:true,force:true}); }
 }
 

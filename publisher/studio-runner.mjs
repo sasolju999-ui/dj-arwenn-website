@@ -2,14 +2,15 @@ import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {createReadStream,createWriteStream} from 'node:fs';
 import {mkdir,mkdtemp,readFile,rm,stat,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {constants as osConstants,setPriority,tmpdir} from 'node:os';
 import path from 'node:path';
-import {Readable} from 'node:stream';
+import {Readable,Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {prepareControlCenter} from './control-center.mjs';
+import {testNvenc} from './story-media.mjs';
 
 const run=promisify(execFile);
 const allowed=/\.(?:jpg|jpeg|png|webp|mp4|mov|m4v|webm)$/i;
@@ -73,7 +74,7 @@ function createClient(siteToken,runnerKey) {
   };
 }
 
-export async function processJob(job,request) {
+export async function processJob(job,request,encoding) {
   if(!job||!/^[a-f0-9-]{36}$/.test(job.id)||!allowed.test(job.source?.name??'')||
     !/^[a-f0-9]{64}$/.test(job.source.sha256??'')||!Number.isInteger(job.source.bytes)||
     job.source.bytes<1||job.source.bytes>600*1024*1024) throw Error('Neveljaven izvirnik.');
@@ -91,8 +92,15 @@ export async function processJob(job,request) {
     const item=job.id+ext;
     const input=path.join(originals,item);
     const response=await request('GET',job);
-    if(!response.body||Number(response.headers.get('content-length'))!==job.source.bytes) throw Error('Velikost izvirnika se ne ujema.');
-    await pipeline(Readable.fromWeb(response.body),createWriteStream(input,{flags:'wx'}));
+    const sizeHeader=response.headers.get('x-arwenn-source-bytes')??response.headers.get('content-length');
+    if(!response.body||(sizeHeader!==null&&Number(sizeHeader)!==job.source.bytes)) throw Error('Velikost izvirnika se ne ujema.');
+    let received=0;
+    const limit=new Transform({transform(chunk,_encoding,callback){
+      received+=chunk.length;
+      if(received>job.source.bytes) callback(Error('Velikost izvirnika se ne ujema.'));
+      else callback(null,chunk);
+    }});
+    await pipeline(Readable.fromWeb(response.body),limit,createWriteStream(input,{flags:'wx'}));
     if((await stat(input)).size!==job.source.bytes||await hash(input)!==job.source.sha256) throw Error('SHA-256 izvirnika se ne ujema.');
     progress=25;
     await signal('progress',{progress});
@@ -104,7 +112,7 @@ export async function processJob(job,request) {
       await writeFile(probeFile,JSON.stringify({version:1,mode:'review-candidates',eventId:'studio-'+job.id,
         caption:'Zasebna montaža za pregled',assets:[{id:job.id,file:item,sha256:job.source.sha256,audioAllowed:job.audioAllowed===true}]}));
       const out=path.join(root,'result');
-      await prepareControlCenter(probeFile,originals,out);
+      await prepareControlCenter(probeFile,originals,out,encoding);
       const plan=JSON.parse(await readFile(path.join(out,'plan.json'),'utf8'));
       const parts=plan.stories[0]?.parts??[];
       if(parts.length!==(summary.duration>=45?2:1)) throw Error('Publisher ni potrdil vseh zahtevanih odsekov.');
@@ -123,7 +131,7 @@ export async function processJob(job,request) {
       const meta=await probe(output.file);
       const {size}=await stat(output.file);
       await request('PUT',job,{part:index+1,body:createReadStream(output.file),headers:{
-        'Content-Length':String(size),'X-SHA256':await hash(output.file),'X-Format':output.format,
+        'Content-Length':String(size),'X-Arwenn-Output-Bytes':String(size),'X-SHA256':await hash(output.file),'X-Format':output.format,
         'X-Duration':String(output.format==='mp4'?meta.duration:0),'X-Width':String(meta.width),'X-Height':String(meta.height),
         'X-Video-Codec':meta.codec,'X-Audio-Codec':meta.audioCodec??''
       }});
@@ -142,15 +150,39 @@ export async function processJob(job,request) {
   }
 }
 
+export function runnerSettings(text,processList='') {
+  const mode=['Gaming','Balanced','Turbo'].find(candidate=>candidate.toLowerCase()===text.trim().toLowerCase())??'Balanced';
+  const playing=/(^|[\r\n])"(?:lotroclient(?:64)?|lotroclient_awesomium)\.exe",/im.test(processList);
+  return {mode,paused:mode==='Gaming'||playing,threads:mode==='Turbo'?4:2,filterThreads:mode==='Turbo'?2:1};
+}
+
 async function main() {
   const request=createClient(process.env.ARWENN_SITES_SERVICE_TOKEN,process.env.ARWENN_STUDIO_RUNNER_KEY);
   await run('ffmpeg',['-version'],{windowsHide:true,timeout:10000});
   await run('ffprobe',['-version'],{windowsHide:true,timeout:10000});
+  if(process.platform==='win32') setPriority(0,osConstants.priority.PRIORITY_BELOW_NORMAL);
+  const allowNvenc=process.env.ARWENN_ENABLE_NVENC==='1';
+  const nvenc=allowNvenc&&await testNvenc();
+  if(allowNvenc) console.log(nvenc?'NVENC hardware smoke test passed.':'NVENC unavailable, using CPU.');
+  const modeFile=process.env.ARWENN_STUDIO_MODE_FILE;
   for(;;){
     try{
+      const mode=modeFile?await readFile(modeFile,'utf8').catch(error=>{
+        if(error.code==='ENOENT') return 'Balanced';
+        throw error;
+      }):'Balanced';
+      const tasks=process.platform==='win32'?(await run('tasklist.exe',['/FO','CSV','/NH'],
+        {windowsHide:true,timeout:8000})).stdout:'';
+      const settings=runnerSettings(mode,tasks);
+      if(settings.paused) {await delay(15_000);continue;}
       const response=await request('POST',null,{headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'claim'})});
       const {job}=await response.json();
-      if(job) await processJob(job,request);
+      if(job) {
+        const start=performance.now();
+        const encoders=new Set();
+        await processJob(job,request,{...settings,encoder:nvenc?'h264_nvenc':'libx264',onEncode:name=>encoders.add(name)});
+        console.log(JSON.stringify({job:job.id,mode:settings.mode,seconds:Math.round((performance.now()-start)/100)/10,encoders:[...encoders]}));
+      }
     }catch(error){console.error(error instanceof Error?error.message:'Izvajalec je izgubil povezavo.');}
     await delay(15_000);
   }

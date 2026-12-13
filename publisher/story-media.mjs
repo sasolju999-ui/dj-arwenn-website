@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -83,7 +83,16 @@ function frameRate(video) {
   return frames / seconds;
 }
 
-async function promotionParts(item, file, stage, original) {
+export async function testNvenc() {
+  try {
+    await run('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=128x128:r=30',
+      '-frames:v', '4', '-c:v', 'h264_nvenc', '-preset', 'p5', '-f', 'null', '-'],
+    {windowsHide:true,timeout:15_000});
+    return true;
+  } catch { return false; }
+}
+
+async function promotionParts(item, file, stage, original, {encoder='libx264',threads=4,filterThreads=2,onEncode}={}) {
   const logo = new URL('../assets/dj-arwenn-logo-transparent.png', import.meta.url);
   const logoPath = fileURLToPath(logo);
   const scores = original.duration > PROMOTION_MAX && (original.duration < 45 || original.duration > 2 * PROMOTION_MAX)
@@ -98,17 +107,32 @@ async function promotionParts(item, file, stage, original) {
       audio.channels <= 2 && range.start === 0 && range.length === original.duration && range.length < PROMOTION_MAX - .15;
     // Leave room for frame and AAC container rounding at the published cap.
     const limit = Math.min(range.length, PROMOTION_MAX - .06);
-    await run('ffmpeg', ['-nostdin', '-v', 'error', '-ss', String(range.start), '-i', file, '-i', logoPath,
-      '-t', String(limit), '-filter_complex_threads', '2',
+    const args = ['-nostdin', '-v', 'error', '-ss', String(range.start), '-i', file, '-i', logoPath,
+      '-t', String(limit), '-filter_complex_threads', String(filterThreads),
       '-filter_complex',
       '[0:v]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1[base];' +
       '[1:v]scale=294:-2[logo];[base][logo]overlay=(W-w)/2:H-h-440[out]',
       '-map', '[out]', ...(audio ? ['-map', '0:a:0'] : ['-an']),
-      '-c:v', 'libx264', '-preset', 'fast', '-crf', '18', '-maxrate', '10M', '-bufsize', '20M',
+      '-maxrate', '10M', '-bufsize', '20M',
       '-pix_fmt', 'yuv420p', '-r', '30', '-g', '60', '-flags', '+cgop',
       ...(audio ? (copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2']) : []),
-      '-map_metadata', '-1', '-movflags', '+faststart', '-threads', '4', destination
-    ], { windowsHide: true });
+      '-map_metadata', '-1', '-movflags', '+faststart', '-threads', String(threads)];
+    const cpu = ['-c:v', 'libx264', '-preset', 'fast', '-crf', '18'];
+    const nvenc = ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-bf', '0'];
+    async function encode(options) {
+      await run('ffmpeg', [...args, ...options, destination], {windowsHide:true,timeout:20*60_000});
+    }
+    let used=encoder;
+    if(encoder==='h264_nvenc') {
+      try { await encode(nvenc); }
+      catch (error) {
+        if(typeof error?.stderr!=='string'||!/nvenc|cuda|unsupported device|driver/i.test(error.stderr)) throw error;
+        await rm(destination,{force:true});
+        used='libx264';
+        await encode(cpu);
+      }
+    } else await encode(cpu);
+    onEncode?.(used);
     const output = await probe(destination);
     if (!dimensions(output.video) || output.video.codec_name !== 'h264' || output.video.pix_fmt !== 'yuv420p' ||
         output.video.field_order !== 'progressive' || frameRate(output.video) !== 30 ||
@@ -122,7 +146,7 @@ async function promotionParts(item, file, stage, original) {
   return parts;
 }
 
-export async function prepareSocial(plan, stage) {
+export async function prepareSocial(plan, stage, encoding) {
   const folder = path.join(stage, 'stories');
   if (plan.stories.some(item => item.kind === 'image')) await mkdir(folder);
   const videos = [...plan.stories.filter(item => item.kind === 'video'), ...plan.reels];
@@ -152,7 +176,7 @@ export async function prepareSocial(plan, stage) {
       if (!(original.duration >= MIN_VIDEO_SECONDS) || Math.abs(item.duration - original.duration) > 1 || !original.video) {
         prepared.set(item.id, []);
       } else {
-        prepared.set(item.id, await promotionParts(item, file, stage, original));
+        prepared.set(item.id, await promotionParts(item, file, stage, original, encoding));
       }
     }
     item.parts = prepared.get(item.id);

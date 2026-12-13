@@ -5,7 +5,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {processJob} from './studio-runner.mjs';
+import {processJob,runnerSettings} from './studio-runner.mjs';
 
 const mediaToolsAvailable=['ffmpeg','ffprobe'].every(tool=>spawnSync(tool,['-version']).status===0);
 const hash=data=>createHash('sha256').update(data).digest('hex');
@@ -24,7 +24,7 @@ async function fixture(t,video) {
   const outputs=[];
   const request=async(method,received,options)=>{
     assert.equal(received,job);
-    if(method==='GET') return new Response(data,{headers:{'Content-Length':String(data.length)}});
+    if(method==='GET') return new Response(data);
     if(method==='POST') {actions.push(JSON.parse(options.body));return;}
     const blocks=[];
     for await(const block of options.body) blocks.push(block);
@@ -59,4 +59,12 @@ test('SHA-256 mismatch prevents analysis and media upload',{skip:!mediaToolsAvai
   await assert.rejects(processJob(job,request),/SHA-256/);
   assert.deepEqual(outputs,[]);
   assert.equal(actions.at(-1).action,'failed');
+});
+
+test('Gaming and detected LOTRO pause acquisition; Balanced is the default',()=>{
+  assert.equal(runnerSettings('gaming').paused,true);
+  assert.equal(runnerSettings('Turbo','"lotroclient64.exe","42","Console",1,"567 K"').paused,true);
+  assert.equal(runnerSettings('Turbo').threads,4);
+  assert.equal(runnerSettings('bad').threads,2);
+  assert.equal(runnerSettings('Balanced','"chrome.exe","42","Console",1,"567 K"').paused,false);
 });
