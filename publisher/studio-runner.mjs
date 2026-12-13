@@ -151,9 +151,10 @@ export async function processJob(job,request,encoding) {
 }
 
 export function runnerSettings(text,processList='') {
-  const mode=['Gaming','Balanced','Turbo'].find(candidate=>candidate.toLowerCase()===text.trim().toLowerCase())??'Balanced';
+  const selected=['Pause','Gaming','Balanced','Turbo'].find(candidate=>candidate.toLowerCase()===text.trim().toLowerCase())??'Balanced';
   const playing=/(^|[\r\n])"(?:lotroclient(?:64)?|lotroclient_awesomium)\.exe",/im.test(processList);
-  return {mode,paused:mode==='Gaming'||playing,threads:mode==='Turbo'?4:2,filterThreads:mode==='Turbo'?2:1};
+  const mode=playing&&selected!=='Pause'?'Gaming':selected;
+  return {mode,paused:mode==='Pause',threads:mode==='Turbo'?4:mode==='Gaming'?1:2,filterThreads:mode==='Turbo'?2:1};
 }
 
 async function main() {

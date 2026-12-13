@@ -1,6 +1,6 @@
 param(
     [ValidateSet('Pair','Install','Run','Mode','Benchmark')][string]$Action = 'Install',
-    [ValidateSet('Gaming','Balanced','Turbo')][string]$Mode = 'Balanced',
+    [ValidateSet('Pause','Gaming','Balanced','Turbo')][string]$Mode = 'Balanced',
     [string]$InputVideo,
     [switch]$EnableNvenc,
     [switch]$UsePairingCode

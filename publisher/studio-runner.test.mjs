@@ -61,10 +61,11 @@ test('SHA-256 mismatch prevents analysis and media upload',{skip:!mediaToolsAvai
   assert.equal(actions.at(-1).action,'failed');
 });
 
-test('Gaming and detected LOTRO pause acquisition; Balanced is the default',()=>{
-  assert.equal(runnerSettings('gaming').paused,true);
-  assert.equal(runnerSettings('Turbo','"lotroclient64.exe","42","Console",1,"567 K"').paused,true);
+test('Gaming continues processing, LOTRO uses the light preset, and Pause stops acquisition',()=>{
+  assert.deepEqual(runnerSettings('gaming'),{mode:'Gaming',paused:false,threads:1,filterThreads:1});
+  const lotro='"lotroclient64.exe","42","Console",1,"567 K"';
+  assert.deepEqual(runnerSettings('Turbo',lotro),runnerSettings('Gaming'));
+  assert.equal(runnerSettings('Pause',lotro).paused,true);
   assert.equal(runnerSettings('Turbo').threads,4);
   assert.equal(runnerSettings('bad').threads,2);
-  assert.equal(runnerSettings('Balanced','"chrome.exe","42","Console",1,"567 K"').paused,false);
 });
