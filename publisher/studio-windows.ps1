@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet('Pair','Install','Run','Mode','Benchmark')][string]$Action = 'Install',
     [ValidateSet('Pause','Gaming','Balanced','Turbo')][string]$Mode = 'Balanced',
     [string]$InputVideo,
@@ -33,8 +33,8 @@ switch ($Action) {
     }
     'Install' {
         foreach ($Command in 'node','ffmpeg','ffprobe') { Get-Command $Command -ErrorAction Stop | Out-Null }
-        $NodeMajor = & node -p 'process.versions.node.split(".")[0]'
-        if ([int]$NodeMajor -lt 20) { throw 'Potreben je Node.js 20 ali novejši.' }
+        $NodeMajor = [int]((node --version).Trim().TrimStart("v").Split(".")[0])
+        if ($NodeMajor -lt 20) { throw 'Potreben je Node.js 20 ali novejši.' }
         if ($UsePairingCode) {
             $Rsa = [Security.Cryptography.RSACng]::new()
             try {
