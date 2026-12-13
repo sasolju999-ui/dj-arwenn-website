@@ -37,10 +37,10 @@ export function promotionRanges(duration, scores = []) {
 
 // Sample luminance and motion to rank usable footage. Editorial review still checks
 // the subject, any children, audio rights and the logo placement throughout the cut.
-async function visualScores(file, duration) {
+async function visualScores(file, duration, limitDecode) {
   const width = 32, height = 18, frameSize = width * height;
   const interval = Math.max(1, Math.ceil(duration / 240));
-  const { stdout } = await run('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-an',
+  const { stdout } = await run('ffmpeg', ['-nostdin', '-v', 'error', ...(limitDecode?['-threads','1','-filter_threads','1']:[]), '-i', file, '-an',
     '-vf', 'fps=1/' + interval + ',scale=' + width + ':' + height + ',format=gray',
     '-threads', '1', '-f', 'rawvideo', 'pipe:1'
   ], { encoding: 'buffer', windowsHide: true });
@@ -92,11 +92,11 @@ export async function testNvenc() {
   } catch { return false; }
 }
 
-async function promotionParts(item, file, stage, original, {encoder='libx264',threads=4,filterThreads=2,onEncode}={}) {
+async function promotionParts(item, file, stage, original, {encoder='libx264',threads=4,filterThreads=2,limitDecode=false,onEncode}={}) {
   const logo = new URL('../assets/dj-arwenn-logo-transparent.png', import.meta.url);
   const logoPath = fileURLToPath(logo);
   const scores = original.duration > PROMOTION_MAX && (original.duration < 45 || original.duration > 2 * PROMOTION_MAX)
-    ? await visualScores(file, original.duration) : [];
+    ? await visualScores(file, original.duration, limitDecode) : [];
   const ranges = promotionRanges(original.duration, scores);
   const parts = [];
   for (const [index, range] of ranges.entries()) {
@@ -107,7 +107,7 @@ async function promotionParts(item, file, stage, original, {encoder='libx264',th
       audio.channels <= 2 && range.start === 0 && range.length === original.duration && range.length < PROMOTION_MAX - .15;
     // Leave room for frame and AAC container rounding at the published cap.
     const limit = Math.min(range.length, PROMOTION_MAX - .06);
-    const args = ['-nostdin', '-v', 'error', '-ss', String(range.start), '-i', file, '-i', logoPath,
+    const args = ['-nostdin', '-v', 'error', '-ss', String(range.start), ...(limitDecode?['-threads','1']:[]), '-i', file, '-i', logoPath,
       '-t', String(limit), '-filter_complex_threads', String(filterThreads),
       '-filter_complex',
       '[0:v]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1[base];' +

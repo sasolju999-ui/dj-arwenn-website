@@ -3,7 +3,8 @@
     [ValidateSet('Pause','Gaming','Balanced','Turbo')][string]$Mode = 'Balanced',
     [string]$InputVideo,
     [switch]$EnableNvenc,
-    [switch]$UsePairingCode
+    [switch]$UsePairingCode,
+    [switch]$Headroom
 )
 $ErrorActionPreference = 'Stop'
 $Root = Join-Path $env:LOCALAPPDATA 'DJ Arwenn Studio'
@@ -87,32 +88,133 @@ switch ($Action) {
         $Name = 'benchmark-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')
         $Samples = Join-Path $Root ($Name + '-samples.csv')
         $Report = Join-Path $Root ($Name + '.json')
-        $Sampler = Start-Job -ArgumentList $Samples -ScriptBlock {
-            param($Path)
-            'timestamp_utc,cpu_pct,ram_used_mib,gpu_pct,gpu_encoder_pct,vram_used_mib,vram_total_mib' | Set-Content -LiteralPath $Path
-            $TotalKiB = (Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize
-            $GpuTool = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-            $Invariant = [CultureInfo]::InvariantCulture
-            while ($true) {
-                $At = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-                $Cpu = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime
-                $Available = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes
-                $Used = [Math]::Round($TotalKiB / 1024 - $Available).ToString($Invariant)
-                $Gpu = ',,,'
-                if ($GpuTool) {
-                    $Line = & $GpuTool.Source --id=0 --query-gpu=utilization.gpu,utilization.encoder,memory.used,memory.total --format=csv,noheader,nounits 2>$null
-                    if ($LASTEXITCODE -eq 0 -and $Line) { $Gpu = $Line -replace '\s','' -replace '\[?N/A\]?','' }
+        $Diagnostics = Join-Path $Root ($Name + '-sampling.log')
+        $Node = (Get-Command node.exe -CommandType Application).Source
+        $GpuTool = (Get-Command nvidia-smi.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+        if (-not $GpuTool) {
+            $LegacyGpuTool = Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+            if (Test-Path -LiteralPath $LegacyGpuTool) { $GpuTool = $LegacyGpuTool }
+        }
+        $Warned = @{}
+        function Write-SampleIssue([string]$Metric, [string]$Reason) {
+            if ($Warned.ContainsKey($Metric)) { return }
+            $Warned[$Metric] = $true
+            Add-Content -LiteralPath $Diagnostics -Encoding UTF8 -Value "$Metric - $Reason"
+        }
+        function Read-Gpu([string]$Query, [int]$Columns) {
+            if ($GpuTool) {
+                try {
+                    $Line = & $GpuTool --id=0 "--query-gpu=$Query" --format=csv,noheader,nounits 2>$null
+                    if ($LASTEXITCODE -eq 0 -and $Line) {
+                        $Values = ([string]($Line | Select-Object -First 1)).Split(',')
+                        if ($Values.Count -eq $Columns) {
+                            return ($Values | ForEach-Object { if ($_.Trim() -match '^\d+(\.\d+)?$') { $_.Trim() } else { '' } }) -join ','
+                        }
+                    }
+                    Write-SampleIssue $Query 'Gonilnik ni vrnil veljavnih meritev.'
+                } catch { Write-SampleIssue $Query $_.Exception.Message }
+            } else { Write-SampleIssue 'GPU' 'nvidia-smi.exe ni dosegljiv.' }
+            return ',' * ($Columns - 1)
+        }
+        function Write-BenchmarkSample {
+            $At = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $Cpu = ''
+            $Ram = ''
+            try {
+                $Counters = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -OperationTimeoutSec 4
+                if ($null -ne $Counters.PercentProcessorTime) { $Cpu = [string]$Counters.PercentProcessorTime }
+                else { Write-SampleIssue 'CPU' 'Sistemski števec ni vrnil podatka.' }
+            } catch { Write-SampleIssue 'CPU' $_.Exception.Message }
+            try {
+                $Os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 4
+                if ($null -ne $Os.FreePhysicalMemory -and $null -ne $Os.TotalVisibleMemorySize) {
+                    $Ram = [string][int][Math]::Round(([double]$Os.TotalVisibleMemorySize - [double]$Os.FreePhysicalMemory) / 1024)
+                } else { Write-SampleIssue 'RAM' 'Sistemski števec ni vrnil podatka.' }
+            } catch { Write-SampleIssue 'RAM' $_.Exception.Message }
+            $Gpu = Read-Gpu 'utilization.gpu,memory.used,memory.total' 3
+            $Encode = Read-Gpu 'utilization.encoder' 1
+            $Lotro = [bool](Get-Process -Name 'lotroclient','lotroclient64','lotroclient_awesomium' -ErrorAction SilentlyContinue)
+            $script:BenchmarkCpu = $Cpu
+            $script:BenchmarkLotro = $Lotro
+            Add-Content -LiteralPath $Samples -Encoding Ascii -Value "$At,$Cpu,$Ram,$Gpu,$Encode,$Lotro"
+        }
+        'timestamp_utc,cpu_pct,ram_used_mib,gpu_pct,vram_used_mib,vram_total_mib,gpu_encoder_pct,lotro_running' | Set-Content -LiteralPath $Samples -Encoding Ascii
+        Write-BenchmarkSample
+        $NodeArguments = @(('"' + (Join-Path $PSScriptRoot 'studio-benchmark.mjs') + '"'), ('"' + $Source + '"'), ('"' + $Report + '"'))
+        if ($EnableNvenc) { $NodeArguments += '--nvenc' }
+        if ($Headroom) { $NodeArguments += '--headroom' }
+        $Process = Start-Process -FilePath $Node -ArgumentList $NodeArguments -PassThru -NoNewWindow
+        $Limited = 0L
+        $FirstCore = 0L
+        $Pressure = 0
+        $Constrained = $false
+        if ($Headroom) {
+            try {
+                $OriginalMask = $Process.ProcessorAffinity.ToInt64()
+                $Remaining = 2
+                for ($Bit = 0; $Bit -lt ([IntPtr]::Size * 8 - 1) -and $Remaining -gt 0; $Bit++) {
+                    $Core = 1L -shl $Bit
+                    if (($OriginalMask -band $Core) -ne 0) {
+                        if ($FirstCore -eq 0) { $FirstCore = $Core }
+                        $Limited = $Limited -bor $Core
+                        $Remaining--
+                    }
                 }
-                Add-Content -LiteralPath $Path -Value "$At,$Cpu,$Used,$Gpu"
-                Start-Sleep -Seconds 1
+                if ($Limited -ne 0) { $Process.ProcessorAffinity = [IntPtr]$Limited }
+            } catch { Write-SampleIssue 'CPU affinity' $_.Exception.Message }
+        }
+        while (-not $Process.HasExited) {
+            Write-BenchmarkSample
+            if ($Headroom -and $Limited -ne $FirstCore -and $script:BenchmarkCpu -match '^\d+$') {
+                $Usage = [int]$script:BenchmarkCpu
+                if ($script:BenchmarkLotro -and $Usage -ge 85) { $Pressure = [Math]::Min(2, $Pressure + 1) }
+                elseif ($Usage -le 65 -or -not $script:BenchmarkLotro) { $Pressure = [Math]::Max(-2, $Pressure - 1) }
+                else { $Pressure = 0 }
+                try {
+                    if ($Pressure -eq 2 -and -not $Constrained) {
+                        $Process.ProcessorAffinity = [IntPtr]$FirstCore
+                        $Constrained = $true
+                        Add-Content -LiteralPath $Diagnostics -Encoding UTF8 -Value 'Headroom: naslednji podproces uporablja eno logično jedro.'
+                    } elseif ($Pressure -eq -2 -and $Constrained) {
+                        $Process.ProcessorAffinity = [IntPtr]$Limited
+                        $Constrained = $false
+                        Add-Content -LiteralPath $Diagnostics -Encoding UTF8 -Value 'Headroom: obnovljeni do dve logični jedri za naslednji podproces.'
+                    }
+                } catch { Write-SampleIssue 'CPU adaptive' $_.Exception.Message }
+            }
+            Start-Sleep -Seconds 1
+            $Process.Refresh()
+        }
+        if ($Process.ExitCode -ne 0) { throw 'Primerjalni izvoz ni uspel.' }
+        $Rows = @(Import-Csv -LiteralPath $Samples)
+        $ReportData = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json
+        foreach ($Pass in $ReportData.results) {
+            $Window = @($Rows | Where-Object { [long]$_.timestamp_utc -ge $Pass.started -and [long]$_.timestamp_utc -le $Pass.finished })
+            $Counts = @{}
+            $Summary = @{}
+            foreach ($Field in 'cpu_pct','ram_used_mib','gpu_pct','gpu_encoder_pct','vram_used_mib') {
+                $Valid = @($Window | Where-Object { $_.$Field -match '^\d+(\.\d+)?$' } |
+                    ForEach-Object { [double]::Parse($_.$Field, [CultureInfo]::InvariantCulture) } | Sort-Object)
+                $Counts[$Field] = $Valid.Count
+                if ($Valid.Count -gt 0) {
+                    $Measure = $Valid | Measure-Object -Average -Maximum
+                    $Summary[$Field] = @{ average = [Math]::Round($Measure.Average,2); maximum = $Measure.Maximum
+                        p95 = $Valid[([int][Math]::Ceiling(0.95 * $Valid.Count) - 1)] }
+                }
+            }
+            $Pass | Add-Member -NotePropertyName 'telemetry' -NotePropertyValue @{
+                samples = $Window.Count
+                lotroSamples = @($Window | Where-Object { $_.lotro_running -eq 'True' }).Count
+                valid = $Counts
+                summary = $Summary
+            }
+            if ($Window.Count -eq 0 -or $Counts.cpu_pct -eq 0 -or $Counts.ram_used_mib -eq 0) {
+                Write-Warning "Meritev za $($Pass.encoder) je nepopolna. Preveri dnevnik meritev."
+                Write-SampleIssue 'Samples' 'V časovnem oknu izvoza ni vseh sistemskih meritev.'
             }
         }
-        try {
-            $EncoderOptions = @()
-            if ($EnableNvenc) { $EncoderOptions += '--nvenc' }
-            & node (Join-Path $PSScriptRoot 'studio-benchmark.mjs') $Source $Report @EncoderOptions
-            if ($LASTEXITCODE -ne 0) { throw 'Primerjalni izvoz ni uspel.' }
-        } finally { Stop-Job $Sampler; Remove-Job $Sampler }
+        $ReportData | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Report -Encoding UTF8
+        if (Test-Path -LiteralPath $Diagnostics) { Write-Output $Diagnostics }
         Write-Output $Report, $Samples
     }
 }
