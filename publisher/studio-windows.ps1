@@ -1,7 +1,8 @@
 ﻿param(
-    [ValidateSet('Pair','Install','Run','Mode','Benchmark')][string]$Action = 'Install',
+    [ValidateSet('Pair','Install','Run','Mode','Benchmark','ConfigureEncoder')][string]$Action = 'Install',
     [ValidateSet('Pause','Gaming','Balanced','Turbo')][string]$Mode = 'Balanced',
     [string]$InputVideo,
+    [string]$FfmpegDirectory,
     [switch]$EnableNvenc,
     [switch]$UsePairingCode,
     [switch]$Headroom
@@ -20,6 +21,17 @@ function Read-ProtectedValue([string]$Prompt, [int]$MinimumLength) {
     $Value = Read-Host $Prompt -AsSecureString
     if ($Value.Length -lt $MinimumLength) { throw 'Prekratek ali prazen ključ.' }
     $Value | ConvertFrom-SecureString
+}
+
+function Resolve-MediaTools([string]$Directory) {
+    $Folder = (Resolve-Path -LiteralPath $Directory).ProviderPath
+    foreach ($Candidate in @($Folder, (Join-Path $Folder 'bin'))) {
+        if ((Test-Path -LiteralPath (Join-Path $Candidate 'ffmpeg.exe') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $Candidate 'ffprobe.exe') -PathType Leaf)) {
+            return $Candidate
+        }
+    }
+    throw 'V izbrani mapi ali podmapi bin morata biti ffmpeg.exe in ffprobe.exe.'
 }
 
 switch ($Action) {
@@ -65,8 +77,22 @@ switch ($Action) {
         Start-ScheduledTask -TaskName $Task
         Write-Output 'Izvajalec je registriran in se zažene v ozadju ob prijavi v Windows.'
     }
+    'ConfigureEncoder' {
+        $Configuration = Get-Content -Raw -LiteralPath $Settings | ConvertFrom-Json
+        if ($EnableNvenc -and -not $FfmpegDirectory) { throw 'Za NVENC navedi -FfmpegDirectory.' }
+        $Directory = if ($FfmpegDirectory) { Resolve-MediaTools $FfmpegDirectory } else { '' }
+        $Backup = $Settings + '.before-encoder-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')
+        Copy-Item -LiteralPath $Settings -Destination $Backup
+        $Configuration | Add-Member -NotePropertyName FfmpegDirectory -NotePropertyValue $Directory -Force
+        $Configuration.Nvenc = [bool]$EnableNvenc
+        $Pending = $Settings + '.encoder-pending'
+        $Configuration | ConvertTo-Json | Set-Content -LiteralPath $Pending -Encoding UTF8
+        [IO.File]::Replace($Pending, $Settings, $null)
+        Write-Output 'Nastavitev velja ob naslednjem zagonu izvajalca.'
+    }
     'Run' {
         $Configuration = Get-Content -Raw -LiteralPath $Settings | ConvertFrom-Json
+        if ($Configuration.FfmpegDirectory) { $env:ARWENN_FFMPEG_DIR = Resolve-MediaTools $Configuration.FfmpegDirectory }
         $env:ARWENN_STUDIO_MODE_FILE = $ModeFile
         $env:ARWENN_ENABLE_NVENC = [string][int][bool]$Configuration.Nvenc
         $env:ARWENN_SITES_SERVICE_TOKEN = ([PSCredential]::new('site', (ConvertTo-SecureString $Configuration.Site))).GetNetworkCredential().Password
@@ -95,6 +121,39 @@ switch ($Action) {
             $LegacyGpuTool = Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'
             if (Test-Path -LiteralPath $LegacyGpuTool) { $GpuTool = $LegacyGpuTool }
         }
+        # Native counters avoid a blocking WMI query for each sample on Windows PowerShell 5.1.
+        if (-not ('ArwennHostCounters' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ArwennHostCounters {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatus {
+        public uint Length, MemoryLoad;
+        public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    [DllImport("kernel32.dll")]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
+    public static long[] Cpu() {
+        long idle, kernel, user;
+        if (!GetSystemTimes(out idle, out kernel, out user)) throw new InvalidOperationException("GetSystemTimes");
+        return new long[] { idle, kernel + user };
+    }
+
+    public static long RamMiB() {
+        MemoryStatus status = new MemoryStatus();
+        status.Length = (uint)Marshal.SizeOf(typeof(MemoryStatus));
+        if (!GlobalMemoryStatusEx(ref status)) throw new InvalidOperationException("GlobalMemoryStatusEx");
+        return (long)((status.TotalPhys - status.AvailPhys) / 1048576);
+    }
+}
+'@
+        }
         $Warned = @{}
         function Write-SampleIssue([string]$Metric, [string]$Reason) {
             if ($Warned.ContainsKey($Metric)) { return }
@@ -121,29 +180,34 @@ switch ($Action) {
             $Cpu = ''
             $Ram = ''
             try {
-                $Counters = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -OperationTimeoutSec 4
-                if ($null -ne $Counters.PercentProcessorTime) { $Cpu = [string]$Counters.PercentProcessorTime }
-                else { Write-SampleIssue 'CPU' 'Sistemski števec ni vrnil podatka.' }
+                $Current = [ArwennHostCounters]::Cpu()
+                if ($script:PreviousBenchmarkCpu) {
+                    $Elapsed = $Current[1] - $script:PreviousBenchmarkCpu[1]
+                    $Idle = $Current[0] - $script:PreviousBenchmarkCpu[0]
+                    if ($Elapsed -gt 0) { $Cpu = [string][int][Math]::Round(100 * [Math]::Max(0, 1 - $Idle / $Elapsed)) }
+                }
+                $script:PreviousBenchmarkCpu = $Current
             } catch { Write-SampleIssue 'CPU' $_.Exception.Message }
-            try {
-                $Os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 4
-                if ($null -ne $Os.FreePhysicalMemory -and $null -ne $Os.TotalVisibleMemorySize) {
-                    $Ram = [string][int][Math]::Round(([double]$Os.TotalVisibleMemorySize - [double]$Os.FreePhysicalMemory) / 1024)
-                } else { Write-SampleIssue 'RAM' 'Sistemski števec ni vrnil podatka.' }
-            } catch { Write-SampleIssue 'RAM' $_.Exception.Message }
-            $Gpu = Read-Gpu 'utilization.gpu,memory.used,memory.total' 3
-            $Encode = Read-Gpu 'utilization.encoder' 1
+            try { $Ram = [string][ArwennHostCounters]::RamMiB() }
+            catch { Write-SampleIssue 'RAM' $_.Exception.Message }
+            $Gpu = Read-Gpu 'utilization.gpu,memory.used,memory.total,utilization.encoder' 4
+            if ($Gpu -eq ',,,') { $Gpu = (Read-Gpu 'utilization.gpu,memory.used,memory.total' 3) + ',' }
             $Lotro = [bool](Get-Process -Name 'lotroclient','lotroclient64','lotroclient_awesomium' -ErrorAction SilentlyContinue)
             $script:BenchmarkCpu = $Cpu
             $script:BenchmarkLotro = $Lotro
-            Add-Content -LiteralPath $Samples -Encoding Ascii -Value "$At,$Cpu,$Ram,$Gpu,$Encode,$Lotro"
+            Add-Content -LiteralPath $Samples -Encoding Ascii -Value "$At,$Cpu,$Ram,$Gpu,$Lotro"
         }
         'timestamp_utc,cpu_pct,ram_used_mib,gpu_pct,vram_used_mib,vram_total_mib,gpu_encoder_pct,lotro_running' | Set-Content -LiteralPath $Samples -Encoding Ascii
         Write-BenchmarkSample
         $NodeArguments = @(('"' + (Join-Path $PSScriptRoot 'studio-benchmark.mjs') + '"'), ('"' + $Source + '"'), ('"' + $Report + '"'))
         if ($EnableNvenc) { $NodeArguments += '--nvenc' }
         if ($Headroom) { $NodeArguments += '--headroom' }
-        $Process = Start-Process -FilePath $Node -ArgumentList $NodeArguments -PassThru -NoNewWindow
+        $PreviousToolDirectory = $env:ARWENN_FFMPEG_DIR
+        try {
+            if ($FfmpegDirectory) { $env:ARWENN_FFMPEG_DIR = Resolve-MediaTools $FfmpegDirectory }
+            $Process = Start-Process -FilePath $Node -ArgumentList $NodeArguments -PassThru -NoNewWindow
+            $null = $Process.Handle
+        } finally { $env:ARWENN_FFMPEG_DIR = $PreviousToolDirectory }
         $Limited = 0L
         $FirstCore = 0L
         $Pressure = 0
@@ -182,12 +246,19 @@ switch ($Action) {
                     }
                 } catch { Write-SampleIssue 'CPU adaptive' $_.Exception.Message }
             }
-            Start-Sleep -Seconds 1
+            Start-Sleep -Milliseconds 500
             $Process.Refresh()
         }
-        if ($Process.ExitCode -ne 0) { throw 'Primerjalni izvoz ni uspel.' }
-        $Rows = @(Import-Csv -LiteralPath $Samples)
+        $Process.WaitForExit()
+        $ExitCode = $Process.ExitCode
+        if (-not (Test-Path -LiteralPath $Report -PathType Leaf)) { throw "Primerjalni izvoz ni ustvaril poročila (izhodna koda $ExitCode)." }
         $ReportData = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json
+        if (-not $ReportData.results -or @($ReportData.results | Where-Object { $_.seconds -le 0 -or -not $_.parts }).Count -gt 0) {
+            throw 'Primerjalni izvoz je vrnil nepopolno poročilo.'
+        }
+        if ($null -ne $ExitCode -and $ExitCode -ne 0) { Write-Warning "Izvoz je zapisal poročilo, proces pa je vrnil kodo $ExitCode." }
+        if ($EnableNvenc -and -not $ReportData.hasNvenc) { Write-Warning 'Na voljo so le rezultati CPU. Preizkus NVENC ni uspel.' }
+        $Rows = @(Import-Csv -LiteralPath $Samples)
         foreach ($Pass in $ReportData.results) {
             $Window = @($Rows | Where-Object { [long]$_.timestamp_utc -ge $Pass.started -and [long]$_.timestamp_utc -le $Pass.finished })
             $Counts = @{}

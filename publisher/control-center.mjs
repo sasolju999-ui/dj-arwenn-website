@@ -1,3 +1,4 @@
+import {ffprobe} from './studio-tools.mjs';
 import {execFile} from 'node:child_process';
 import {lstat, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -31,7 +32,7 @@ export async function prepareControlCenter(manifest, originals, destination, enc
     const video = videoTypes.has(ext);
     let duration = null;
     if (video) {
-      const {stdout} = await run('ffprobe',['-v','error','-select_streams','v:0','-show_entries',
+      const {stdout} = await run(ffprobe,['-v','error','-select_streams','v:0','-show_entries',
         'format=duration:stream=codec_type','-of','json',file],{windowsHide:true});
       const metadata = JSON.parse(stdout);
       duration = Number(metadata.format?.duration);

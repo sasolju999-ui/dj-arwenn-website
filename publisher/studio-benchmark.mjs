@@ -1,3 +1,4 @@
+import {ffmpeg} from './studio-tools.mjs';
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {copyFile,mkdir,mkdtemp,readFile,rm,stat,writeFile} from 'node:fs/promises';
@@ -36,7 +37,7 @@ try {
     const destination=path.join(root,encoder);
     const used=[];
     const started=Date.now();
-    await prepareControlCenter(manifest,originals,destination,{encoder,threads,filterThreads,limitDecode:headroom,onEncode:name=>used.push(name)});
+    await prepareControlCenter(manifest,originals,destination,{encoder,threads,filterThreads,limitDecode:true,allowCpuFallback:false,onEncode:name=>used.push(name)});
     const finished=Date.now();
     const plan=JSON.parse(await readFile(path.join(destination,'plan.json'),'utf8'));
     const parts=await Promise.all((plan.stories[0]?.parts??[]).map(async part=>({
@@ -51,7 +52,7 @@ try {
     for(const part of results[0].parts) {
       const name=path.basename(part.path);
       for(const row of results)await copyFile(path.join(root,row.encoder,part.path),path.join(previews,row.encoder+'-'+name));
-      const {stderr}=await run('ffmpeg',['-nostdin','-hide_banner','-i',path.join(root,'h264_nvenc',part.path),
+      const {stderr}=await run(ffmpeg,['-nostdin','-hide_banner','-i',path.join(root,'h264_nvenc',part.path),
         '-i',path.join(root,'libx264',part.path),'-lavfi','ssim','-an','-f','null','-'],
       {windowsHide:true,timeout:120_000});
       comparison.push({part:part.path.split('/').at(-1),ssimVsCpu:Number(stderr.match(/All:([\d.]+)/)?.[1])||null});

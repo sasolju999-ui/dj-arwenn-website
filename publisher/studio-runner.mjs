@@ -1,6 +1,7 @@
+import {ffmpeg, ffprobe} from './studio-tools.mjs';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {createReadStream,createWriteStream} from 'node:fs';
+import {createReadStream,createWriteStream,existsSync} from 'node:fs';
 import {mkdir,mkdtemp,readFile,rm,stat,writeFile} from 'node:fs/promises';
 import {constants as osConstants,setPriority,tmpdir} from 'node:os';
 import path from 'node:path';
@@ -24,7 +25,7 @@ async function hash(file) {
 }
 
 async function probe(file) {
-  const {stdout}=await run('ffprobe',['-v','error','-show_entries',probeKeys,'-of','json',file],
+  const {stdout}=await run(ffprobe,['-v','error','-show_entries',probeKeys,'-of','json',file],
     {windowsHide:true,timeout:30_000});
   const result=JSON.parse(stdout);
   const video=result.streams.find(stream=>stream.codec_type==='video');
@@ -34,12 +35,12 @@ async function probe(file) {
     duration:Number(result.format?.duration)||null};
 }
 
-export async function inspectMedia(file,video) {
+export async function inspectMedia(file,video,limitDecode=false) {
   const meta=await probe(file);
   const stride=Math.max(1,Math.min(10,Math.floor((meta.duration??1)/5)));
-  const args=['-nostdin','-v','error','-i',file,'-an','-vf',(video?'fps=1/'+stride+',':'')+'scale=48:32,format=gray',
+  const args=['-nostdin','-v','error',...(limitDecode?['-threads','1','-filter_threads','1']:[]),'-i',file,'-an','-vf',(video?'fps=1/'+stride+',':'')+'scale=48:32,format=gray',
     '-frames:v',video?'12':'1','-threads','1','-f','rawvideo','pipe:1'];
-  const {stdout}=await run('ffmpeg',args,{windowsHide:true,encoding:'buffer',timeout:90_000});
+  const {stdout}=await run(ffmpeg,args,{windowsHide:true,encoding:'buffer',timeout:90_000});
   let brightness=0,edge=0,count=0;
   for(let i=0;i<stdout.length;i++){
     brightness+=stdout[i];
@@ -50,8 +51,8 @@ export async function inspectMedia(file,video) {
     sharpnessProxy:count?Math.round(edge/count*10)/10:null};
 }
 
-async function preparePhoto(file,destination) {
-  await run('ffmpeg',['-nostdin','-v','error','-i',file,'-frames:v','1',
+async function preparePhoto(file,destination,limitDecode) {
+  await run(ffmpeg,['-nostdin','-v','error',...(limitDecode?['-threads','1','-filter_threads','1']:[]),'-i',file,'-frames:v','1',
     '-vf',"scale='min(iw,2400)':'min(ih,2400)':force_original_aspect_ratio=decrease,eq=contrast=1.025:saturation=1.015,unsharp=5:5:0.23:5:5:0",
     '-map_metadata','-1','-q:v','2','-threads','1',destination],{windowsHide:true,timeout:90_000});
 }
@@ -105,7 +106,7 @@ export async function processJob(job,request,encoding) {
     progress=25;
     await signal('progress',{progress});
     const video=job.source.mime.startsWith('video/');
-    const summary=await inspectMedia(input,video);
+    const summary=await inspectMedia(input,video,encoding?.limitDecode);
     const outputs=[];
     if(job.mode==='render'&&video){
       const probeFile=path.join(root,'intake.json');
@@ -122,7 +123,7 @@ export async function processJob(job,request,encoding) {
       }
     } else if(job.mode==='render'){
       const photo=path.join(root,'review.jpg');
-      await preparePhoto(input,photo);
+      await preparePhoto(input,photo,encoding?.limitDecode);
       outputs.push({file:photo,format:'jpg'});
     }
     progress=70;
@@ -142,7 +143,7 @@ export async function processJob(job,request,encoding) {
   }catch(error){
     const reason=error instanceof Error&&!/command failed|\/tmp\/|[A-Z]:\\/i.test(error.message)?
       error.message.split('\n')[0].slice(0,180):'FFmpeg ali FFprobe ni mogel dokončati opravila.';
-    await signal('failed',{reason}).catch(()=>{});
+    await signal(error?.code==='ARWENN_GPU_BUSY'?'defer':'failed',{reason}).catch(()=>{});
     throw Error(reason);
   }finally{
     clearInterval(beat);
@@ -157,14 +158,34 @@ export function runnerSettings(text,processList='') {
   return {mode,paused:mode==='Pause',threads:mode==='Turbo'?4:mode==='Gaming'?1:2,filterThreads:mode==='Turbo'?2:1};
 }
 
+export function hasVramHeadroom(freeMib, waiting) {
+  return Number.isInteger(freeMib) && freeMib >= (waiting ? 512 : 384);
+}
+
+async function freeVram() {
+  const legacy=path.join(process.env.ProgramFiles??'C:/Program Files','NVIDIA Corporation','NVSMI','nvidia-smi.exe');
+  const executable=existsSync(legacy)?legacy:'nvidia-smi.exe';
+  try {
+    const {stdout}=await run(executable,['--id=0','--query-gpu=memory.free','--format=csv,noheader,nounits'],
+      {windowsHide:true,timeout:3000});
+    return /^\d+$/.test(stdout.trim())?Number(stdout.trim()):null;
+  } catch { return null; }
+}
+
+async function processList() {
+  return process.platform==='win32'?(await run('tasklist.exe',['/FO','CSV','/NH'],
+    {windowsHide:true,timeout:8000})).stdout:'';
+}
+
 async function main() {
   const request=createClient(process.env.ARWENN_SITES_SERVICE_TOKEN,process.env.ARWENN_STUDIO_RUNNER_KEY);
-  await run('ffmpeg',['-version'],{windowsHide:true,timeout:10000});
-  await run('ffprobe',['-version'],{windowsHide:true,timeout:10000});
+  await run(ffmpeg,['-version'],{windowsHide:true,timeout:10000});
+  await run(ffprobe,['-version'],{windowsHide:true,timeout:10000});
   if(process.platform==='win32') setPriority(0,osConstants.priority.PRIORITY_BELOW_NORMAL);
   const allowNvenc=process.env.ARWENN_ENABLE_NVENC==='1';
-  const nvenc=allowNvenc&&await testNvenc();
-  if(allowNvenc) console.log(nvenc?'NVENC hardware smoke test passed.':'NVENC unavailable, using CPU.');
+  let nvenc=allowNvenc&&await testNvenc();
+  if(allowNvenc) console.log(nvenc?'NVENC hardware smoke test passed.':'NVENC unavailable at startup.');
+  let waiting=false;
   const modeFile=process.env.ARWENN_STUDIO_MODE_FILE;
   for(;;){
     try{
@@ -172,16 +193,42 @@ async function main() {
         if(error.code==='ENOENT') return 'Balanced';
         throw error;
       }):'Balanced';
-      const tasks=process.platform==='win32'?(await run('tasklist.exe',['/FO','CSV','/NH'],
-        {windowsHide:true,timeout:8000})).stdout:'';
-      const settings=runnerSettings(mode,tasks);
+      const gaming=runnerSettings('Balanced',await processList()).mode==='Gaming';
+      const settings=runnerSettings(gaming&&mode.trim().toLowerCase()!=='pause'?'Gaming':mode);
       if(settings.paused) {await delay(15_000);continue;}
+      const gpuReady=!gaming||!allowNvenc||hasVramHeadroom(await freeVram(),waiting);
+      if (allowNvenc&&!nvenc&&gpuReady) nvenc=await testNvenc();
+      if (allowNvenc && gaming && (!nvenc || !gpuReady)) {
+        if (!waiting) console.log('LOTRO: opravila čakajo na razpoložljiv NVENC in VRAM.');
+        waiting=true;
+        // Update the connection timestamp without leasing an item when the GPU is busy.
+        await request('POST',null,{headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'idle'})});
+        await delay(15_000);
+        continue;
+      }
+      waiting=false;
       const response=await request('POST',null,{headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'claim'})});
       const {job}=await response.json();
       if(job) {
         const start=performance.now();
         const encoders=new Set();
-        await processJob(job,request,{...settings,encoder:nvenc?'h264_nvenc':'libx264',onEncode:name=>encoders.add(name)});
+        const waitForGpu=async (recovering=false)=>{
+          const deadline=Date.now()+10*60_000;
+          if (recovering) await delay(15_000);
+          while (runnerSettings('Balanced',await processList()).mode==='Gaming') {
+            if (hasVramHeadroom(await freeVram(),recovering)) return;
+            if (Date.now()>=deadline) {
+              const error=Error('LOTRO: premalo prostega VRAM za montažo.');
+              error.code='ARWENN_GPU_BUSY';
+              throw error;
+            }
+            recovering=true;
+            await delay(15_000);
+          }
+        };
+        await processJob(job,request,{...settings,limitDecode:settings.mode==='Gaming',
+          encoder:nvenc?'h264_nvenc':'libx264',allowCpuFallback:async()=>runnerSettings('Balanced',await processList()).mode!=='Gaming',
+          waitForGpu:allowNvenc?waitForGpu:undefined,onEncode:name=>encoders.add(name)});
         console.log(JSON.stringify({job:job.id,mode:settings.mode,seconds:Math.round((performance.now()-start)/100)/10,encoders:[...encoders]}));
       }
     }catch(error){console.error(error instanceof Error?error.message:'Izvajalec je izgubil povezavo.');}

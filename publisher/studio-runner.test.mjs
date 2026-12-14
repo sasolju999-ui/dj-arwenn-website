@@ -5,7 +5,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {processJob,runnerSettings} from './studio-runner.mjs';
+import {hasVramHeadroom,processJob,runnerSettings} from './studio-runner.mjs';
 
 const mediaToolsAvailable=['ffmpeg','ffprobe'].every(tool=>spawnSync(tool,['-version']).status===0);
 const hash=data=>createHash('sha256').update(data).digest('hex');
@@ -68,4 +68,20 @@ test('Gaming continues processing, LOTRO uses the light preset, and Pause stops 
   assert.equal(runnerSettings('Pause',lotro).paused,true);
   assert.equal(runnerSettings('Turbo').threads,4);
   assert.equal(runnerSettings('bad').threads,2);
+});
+
+test('VRAM guard requires more headroom to resume and waits on missing telemetry',()=>{
+  assert.equal(hasVramHeadroom(null,false),false);
+  assert.equal(hasVramHeadroom(383,false),false);
+  assert.equal(hasVramHeadroom(384,false),true);
+  assert.equal(hasVramHeadroom(450,true),false);
+  assert.equal(hasVramHeadroom(512,true),true);
+});
+
+test('VRAM deferral does not upload outputs',{skip:!mediaToolsAvailable},async t=>{
+  const {job,request,outputs,actions}=await fixture(t,true);
+  const waitForGpu=async()=>{ throw Object.assign(Error('LOTRO: premalo prostega VRAM za montažo.'),{code:'ARWENN_GPU_BUSY'}); };
+  await assert.rejects(processJob(job,request,{encoder:'h264_nvenc',waitForGpu}),/VRAM/);
+  assert.deepEqual(outputs,[]);
+  assert.equal(actions.at(-1).action,'defer');
 });

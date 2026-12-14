@@ -21,3 +21,17 @@ Posnetki statistike 24 h, 72 h, 7 d in 30 d se računajo od potrjenega časa dej
 ## Cloudinary kvota
 
 Na obstoječem razvojnem Workerju preveri rezultat zasebnega `GET /admin`. Pomen napak v kodi je konkreten: `configuration` pomeni manjkajoče ali neveljavne nastavitve za produktno okolje, `cloudinary_http_401/403` zavrnjen dostop Admin API, `cloudinary_connection` neuspel prenos in `cloudinary_usage_response` odgovor, ki ni prestal validacije Free paketa in 25 kreditov. Če je vzrok odgovor, preveri samo strukturo polj in oznako paketa prek istega Admin API. Ne izpisuj ključa, skrivnosti ali celotnega odgovora v nalogo. Nato sproži namensko preverjanje in potrdi dostavo e-pošte skozi obstoječi zasebni Apps Script. Varna blokada ostane do svežega veljavnega odčitka. Sedem galerijskih videov čaka na oba živa dokaza.
+
+### Ločena primerjava NVENC na temnem posnetku nastopa
+
+Na obstoječem Windows računalniku uporabi razvojno kopijo in lokalno pot do kratkega, temnega DJ posnetka z gibom in osvetlitvijo odra. Primerjavo enkrat zaženi brez LOTRO in enkrat med igranjem.
+
+```powershell
+powershell -NoProfile -File .\publisher\studio-windows.ps1 -Action Benchmark -InputVideo "D:\pot\do\temnega-posnetka.mp4" -FfmpegDirectory "D:\FFmpeg-NVENC" -EnableNvenc
+```
+
+Primerjaj izrisa pri polni velikosti, posebej sence, prehode odrske svetlobe in gibanje. Preveri zvok, logotip, dejansko trajanje in zatikanje v LOTRO. Poročilo, meritve in lokalni predogledi so v `%LOCALAPPDATA%\DJ Arwenn Studio`. Primerjava uporablja isti profil Gaming kot pripravljeni izvajalec. Dodatna zastavica `-Headroom` je namenjena samostojnemu poskusu z omejitvijo afinitete.
+
+Po uspešnem preizkusu in potrditvi namesti različico Centra, ki podpira `idle` in `defer`, ter posodobi datoteke izvajalca na obstoječi lokaciji. Nastavitev `-Action ConfigureEncoder -FfmpegDirectory "D:\FFmpeg-NVENC" -EnableNvenc` ohrani povezavo in shrani varnostno kopijo nastavitev. Uveljavi se ob naslednjem zagonu istega opravila Windows. Za povrnitev na sistemski FFmpeg in libx264 uporabi `-Action ConfigureEncoder` brez dodatnih parametrov.
+
+Med LOTRO je pred začetkom potrebnih 384 MiB prostega VRAM. Ko je naloga zaradi pomnilnika čakala, potrebuje 512 MiB za nadaljevanje. Pragova sta začetni nastavitvi za meritve na dejanski kartici. Če VRAM ni mogoče odčitati med LOTRO, opravilo počaka. Če preskus NVENC uspe, ga kandidat prednostno uporablja v Gaming, Balanced in Turbo. Ko LOTRO teče, se po napaki NVENC ne preusmeri na libx264.

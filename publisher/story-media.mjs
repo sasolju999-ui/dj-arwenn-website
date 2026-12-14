@@ -1,3 +1,4 @@
+import {ffmpeg, ffprobe} from './studio-tools.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, rm, stat } from 'node:fs/promises';
@@ -40,7 +41,7 @@ export function promotionRanges(duration, scores = []) {
 async function visualScores(file, duration, limitDecode) {
   const width = 32, height = 18, frameSize = width * height;
   const interval = Math.max(1, Math.ceil(duration / 240));
-  const { stdout } = await run('ffmpeg', ['-nostdin', '-v', 'error', ...(limitDecode?['-threads','1','-filter_threads','1']:[]), '-i', file, '-an',
+  const { stdout } = await run(ffmpeg, ['-nostdin', '-v', 'error', ...(limitDecode?['-threads','1','-filter_threads','1']:[]), '-i', file, '-an',
     '-vf', 'fps=1/' + interval + ',scale=' + width + ':' + height + ',format=gray',
     '-threads', '1', '-f', 'rawvideo', 'pipe:1'
   ], { encoding: 'buffer', windowsHide: true });
@@ -60,7 +61,7 @@ async function visualScores(file, duration, limitDecode) {
 }
 
 async function probe(file) {
-  const { stdout } = await run('ffprobe', [
+  const { stdout } = await run(ffprobe, [
     '-v', 'error', '-show_entries',
     'format=duration:stream=codec_name,codec_type,width,height,pix_fmt,field_order,avg_frame_rate,sample_rate,channels',
     '-of', 'json', file
@@ -85,14 +86,14 @@ function frameRate(video) {
 
 export async function testNvenc() {
   try {
-    await run('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=128x128:r=30',
+    await run(ffmpeg, ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=128x128:r=30',
       '-frames:v', '4', '-c:v', 'h264_nvenc', '-preset', 'p5', '-f', 'null', '-'],
     {windowsHide:true,timeout:15_000});
     return true;
   } catch { return false; }
 }
 
-async function promotionParts(item, file, stage, original, {encoder='libx264',threads=4,filterThreads=2,limitDecode=false,onEncode}={}) {
+async function promotionParts(item, file, stage, original, {encoder='libx264',threads=4,filterThreads=2,limitDecode=false,onEncode,waitForGpu,allowCpuFallback=true}={}) {
   const logo = new URL('../assets/dj-arwenn-logo-transparent.png', import.meta.url);
   const logoPath = fileURLToPath(logo);
   const scores = original.duration > PROMOTION_MAX && (original.duration < 45 || original.duration > 2 * PROMOTION_MAX)
@@ -120,16 +121,27 @@ async function promotionParts(item, file, stage, original, {encoder='libx264',th
     const cpu = ['-c:v', 'libx264', '-preset', 'fast', '-crf', '18'];
     const nvenc = ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-bf', '0'];
     async function encode(options) {
-      await run('ffmpeg', [...args, ...options, destination], {windowsHide:true,timeout:20*60_000});
+      await run(ffmpeg, [...args, ...options, destination], {windowsHide:true,timeout:20*60_000});
     }
     let used=encoder;
     if(encoder==='h264_nvenc') {
+      await waitForGpu?.();
       try { await encode(nvenc); }
       catch (error) {
         if(typeof error?.stderr!=='string'||!/nvenc|cuda|unsupported device|driver/i.test(error.stderr)) throw error;
-        await rm(destination,{force:true});
-        used='libx264';
-        await encode(cpu);
+        const canUseCpu=typeof allowCpuFallback==='function'?await allowCpuFallback():allowCpuFallback;
+        if (!canUseCpu) {
+          const pressure = /out of memory|resource temporarily unavailable|insufficient memory|cannot allocate memory/i.test(error.stderr);
+          if (pressure && waitForGpu) {
+            await waitForGpu(true);
+            await rm(destination,{force:true});
+            await encode(nvenc);
+          } else throw error;
+        } else {
+          await rm(destination,{force:true});
+          used='libx264';
+          await encode(cpu);
+        }
       }
     } else await encode(cpu);
     onEncode?.(used);
@@ -160,7 +172,7 @@ export async function prepareSocial(plan, stage, encoding) {
     } else {
       const name = item.id + '.jpg';
       const destination = path.join(folder, name);
-      await run('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-frames:v', '1',
+      await run(ffmpeg, ['-nostdin', '-v', 'error', '-i', file, '-frames:v', '1',
         '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2',
         '-map_metadata', '-1', '-q:v', '3', '-threads', '1', destination], { windowsHide: true });
       if ((await stat(destination)).size > 4_000_000) throw Error('Story image exceeds 4 MB for ' + item.id);
