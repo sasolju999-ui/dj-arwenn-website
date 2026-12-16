@@ -2,24 +2,7 @@
   'use strict';
   const teaser = document.querySelector('#utrinki .moments-teaser');
   if (!teaser || document.getElementById('arwenn-photo-gallery')) return;
-  const labels = [
-    ['nastopi','Pod šotorom'],['nastopi','Za DJ-pultom'],['nastopi','Prvi samostojni nastop'],
-    ['portreti','Studijski nasmeh'],['nastopi','Nastop z dolgimi rokavi'],['nastopi','Za mešalno mizo'],
-    ['portreti','Temni portret'],['portreti','Portret z obeskom'],['portreti','Portret s tatujem'],
-    ['portreti','Nagajivi nasmeh'],['portreti','Pogled v kamero'],['portreti','Pogled vstran'],
-    ['portreti','Svetlejši portret'],['portreti','Temnejši portret'],['portreti','Polovica v senci'],
-    ['utrinki','Utrinek z odra'],['utrinki','Utrinek z odra – druga različica'],
-    ['nastopi','Pioneer brez piva'],['nastopi','Pred leseno steno'],
-    ['portreti','S prekrižanimi rokami'],['portreti','Originalni portret'],['portreti','Originalni nasmeh'],
-    ['nastopi','Pod šotorom – pogled s strani']
-  ];
-  // Public selection only; the original files stay in the private archive.
-  const excluded=new Set([6,11,13,17,18]);
-  const photos=labels.map(([cat,name],i)=>({
-    cat,name,n:i+1,
-    image:'assets/gallery/'+String(i+1).padStart(2,'0')+'.webp',
-    thumb:'assets/gallery/'+String(i+1).padStart(2,'0')+'-thumb.webp'
-  })).filter(p=>!excluded.has(p.n));
+  const photos = arwennApprovedPhotos;
   const words = {
     sl: {
       heading:'PRAVI TRENUTKI. PRAVA GLASBA.',
@@ -154,6 +137,8 @@
   const probe=new Image();
   probe.onload=()=>{
     const style=document.createElement('style');style.textContent=styleText;document.head.append(style);
+    const catalogLink = teaser.querySelector('a[href="galerija.html"]');
+    if (catalogLink) feature.append(catalogLink);
     teaser.replaceWith(feature);document.body.append(dialog);filter('all');
     new MutationObserver(translate).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
   };
