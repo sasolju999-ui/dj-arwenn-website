@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
+  const photosOnly = $('galerija').dataset.galleryMode === 'photos';
   const websitePhotos = arwennApprovedPhotos.map(photo => ({
     ...photo, id: 'foto-' + String(photo.n).padStart(2, '0'), type: 'image', collection: 'website'
   }));
@@ -33,7 +34,7 @@
 
   function getPath(item, kind) {
     if (item.collection === 'website') return kind === 'poster' ? item.thumb : item.image;
-    if (item.approved !== true) return null;
+    if (item.approved !== true || (photosOnly && item.type !== 'image')) return null;
     if (kind === 'media') {
       const originalVideo = cloudinaryVideo(item);
       if (originalVideo) return originalVideo;
@@ -43,6 +44,7 @@
       : 'media/' + item.id + (item.type === 'video' ? '.mp4' : '.webp');
     if (value !== 'gallery/' + key) return null;
     if (kind === 'poster' && cloudinaryVideo(item)) return value;
+    if (photosOnly) return item.hosted === false ? value : null;
     if (item.hosted === true) return state.assetBase ? new URL(key, state.assetBase).href : null;
     if (kind === 'poster' || item.type === 'image') return value;
     return null;
@@ -106,7 +108,7 @@
     return button;
   }
   function applyFilters() {
-    const type = $('type-filter').value, year = $('year-filter').value;
+    const type = photosOnly ? 'image' : $('type-filter').value, year = $('year-filter').value;
     const collection = $('collection-filter').value;
     const query = $('query-filter').value.trim().toLowerCase().replace('#','');
     state.filtered = state.items.filter(item => (collection === 'all' || collection === item.collection) &&
@@ -121,7 +123,7 @@
     subset.forEach(item => fragment.appendChild(card(item)));
     $('gallery-grid').append(fragment); state.shown += subset.length;
     $('load-more').hidden = state.shown >= state.filtered.length;
-    $('result-count').textContent = 'Prikazanih ' + state.shown + ' od ' + state.filtered.length + ' zapisov';
+    $('result-count').textContent = 'Prikazanih ' + state.shown + ' od ' + state.filtered.length + (photosOnly ? ' fotografij' : ' zapisov');
     if (!state.filtered.length) { const p=document.createElement('p');p.textContent='Ni najdenih zapisov.';$('gallery-grid').append(p); }
   }
   async function openItem(item) {
@@ -185,7 +187,7 @@
     const dlg=$('media-dialog');dlg.close();$('media-player').replaceChildren();
   }
   $('collection-filter').addEventListener('change',applyFilters);
-  $('type-filter').addEventListener('change',applyFilters);
+  $('type-filter')?.addEventListener('change',applyFilters);
   $('year-filter').addEventListener('change',applyFilters);
   $('query-filter').addEventListener('input',applyFilters);
   $('load-more').addEventListener('click',addMore);
@@ -199,7 +201,7 @@
       state.assetBase = mediaBase(manifest.mediaBaseUrl);
       const available = manifest.items
         .filter(item => item?.approved === true && typeof item.id === 'string' &&
-          /^\d{4}$/.test(item.id) && ['video', 'image'].includes(item.type))
+          /^\d{4}$/.test(item.id) && (photosOnly ? item.type === 'image' : ['video', 'image'].includes(item.type)))
         .filter(item => getPath(item, 'media') || socialLink(item) || youtubeId(item))
         .map(item => ({ ...item, collection: item.source === 'event' ? 'event' : 'archive' }));
       state.items = [...available.filter(item => item.collection === 'event'), ...websitePhotos,
