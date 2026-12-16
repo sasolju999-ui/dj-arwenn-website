@@ -55,7 +55,25 @@ def stage(repo, decisions, photos, posters, output, registry=None):
     manifest, items = load_catalog(repo, registry)
     if not ids <= items.keys():
         raise ValueError("An approval refers to an ID missing from the catalog.")
-    photo_ids = sorted(value for value in ids if items[value]["type"] == "image")
+    non_photo_ids = sorted(value for value in ids if items[value]["type"] != "image")
+    if non_photo_ids:
+        raise ValueError(f"Photo staging does not publish video IDs: {', '.join(non_photo_ids)}.")
+    photo_ids = sorted(ids)
+    public_ids = {item["id"] for item in manifest["items"] if item.get("approved") is True}
+    published_ids = public_ids | ids
+    chosen_hashes = {}
+    for value in sorted(published_ids):
+        item = items[value]
+        if item.get("type") != "image":
+            continue
+        duplicate = item.get("duplicateOf")
+        if duplicate and duplicate != value and duplicate in published_ids:
+            raise ValueError(f"Photo IDs {value} and {duplicate} are exact duplicate candidates; choose one.")
+        original_hash = item.get("sha256") or item.get("originalSha256")
+        if original_hash:
+            previous = chosen_hashes.setdefault(original_hash, value)
+            if previous != value:
+                raise ValueError(f"Photo IDs {value} and {previous} share an original SHA-256; choose one.")
     for value in photo_ids:
         item = items[value]
         item.update(approved=True, hosted=False,
@@ -70,9 +88,8 @@ def stage(repo, decisions, photos, posters, output, registry=None):
         staging = Path(temp) / "staging"
         catalog = staging / "gallery/data/manifest.json"
         catalog.parent.mkdir(parents=True)
-        for item in items.values():
-            if item.get("approved") is not True:
-                continue
+        published = [item for value, item in items.items() if value in published_ids]
+        for item in published:
             value = item["id"]
             expected = (("posterPath", f"gallery/posters/{value}.webp", posters),
                         ("mediaPath", f"gallery/media/{value}.webp", photos))
@@ -96,7 +113,7 @@ def stage(repo, decisions, photos, posters, output, registry=None):
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
 
-        catalog.write_text(json.dumps(public_manifest(manifest, items.values()), ensure_ascii=False, indent=2) + "\n")
+        catalog.write_text(json.dumps(public_manifest(manifest, published), ensure_ascii=False, indent=2) + "\n")
         (staging / ".assetsignore").write_text("\n".join(rules) + "\n")
         staging.rename(output)
     print(f"Prepared {len(photo_ids)} approved photographs and {len(photo_ids)} matching WebP previews.")
