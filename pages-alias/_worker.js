@@ -10,6 +10,18 @@
  * logic. Keep the old Worker alive until end-to-end testing is complete.
  */
 const galleryTypes = new Map([
+  ["/", /^text\/html\b/i],
+  ["/zasebnost", /^text\/html\b/i],
+  ["/zasebnost.html", /^text\/html\b/i],
+  ["/styles.css", /^text\/css\b/i],
+  ["/premium.css", /^text\/css\b/i],
+  ["/app.js", /^(?:application|text)\/javascript\b/i],
+  ["/availability.js", /^(?:application|text)\/javascript\b/i],
+  ["/gallery.js", /^(?:application|text)\/javascript\b/i],
+  ["/assets/favicon.svg", /^image\/svg\+xml\b/i],
+  ["/assets/dj-arwenn-portret.webp", /^image\/webp\b/i],
+  ["/assets/dj-arwenn-logo-transparent.png", /^image\/png\b/i],
+  ["/assets/dj-arwenn-story-approved.png", /^image\/png\b/i],
   ["/galerija", /^text\/html\b/i],
   ["/galerija.html", /^text\/html\b/i],
   ["/gallery/gallery.css", /^text\/css\b/i],
@@ -84,10 +96,13 @@ export default {
       });
     }
     const expectedType = galleryType(url.pathname);
-    if (expectedType && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) {
+    const completeHome = url.pathname !== "/" || (request.method === "GET" || request.method === "HEAD") &&
+      env.ASSETS && (await env.ASSETS.fetch(new Request(new URL("/gallery/data/manifest.json", url), { method: "HEAD" })))
+        .headers.get("Content-Type")?.startsWith("application/json");
+    if (completeHome && expectedType && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) {
       // Pages' asset binding expects the pretty path for an HTML file.
       const assetUrl = new URL(url);
-      if (assetUrl.pathname === "/galerija.html") assetUrl.pathname = "/galerija";
+      if (assetUrl.pathname === "/galerija.html" || assetUrl.pathname === "/zasebnost.html") assetUrl.pathname = assetUrl.pathname.slice(0, -5);
       const asset = await env.ASSETS.fetch(new Request(assetUrl, request));
       if ((asset.ok && expectedType.test(asset.headers.get("Content-Type") || "")) || asset.status === 304) {
         return siteResponse(request, asset);
