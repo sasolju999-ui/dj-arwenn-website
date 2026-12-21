@@ -167,3 +167,16 @@ node --test integrations/gallery-quota/worker.test.mjs
    `gallery/data/manifest.json` z odobrenimi zapisi. Zasebni register ni
    del javne veje ali statičnih sredstev. Končna potrditev produkcije je
    ločen korak.
+
+## Git build za Cloudflare Pages
+
+Git build sestavi celotno stran skupaj z odobrenimi fotografijami.
+Nastavi ukaz `sh scripts/build-pages-from-git.sh` in izhodno mapo
+`dist/pages`. Obstoječa povezava `DJ_ARWENN_ORIGIN` ostane potrebna
+za rezervacije in druge dinamične poti.
+
+V okolje za gradnjo vnesi `PAGES_RELEASE_BUNDLE_URL` z zasebno dostopno
+povezavo HTTPS do odobrenega ZIP-a in `PAGES_RELEASE_BUNDLE_SHA256` s
+kontrolno vsoto istega ZIP-a. Povezava mora neposredno vrniti datoteko.
+Potekla povezava, spremenjena kontrolna vsota ali nepopolna galerija ustavi
+gradnjo. ZIP in zasebna povezava sodita izven repozitorija.
