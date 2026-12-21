@@ -36,7 +36,7 @@ def load_catalog(repo, registry=None):
 
 def public_manifest(manifest, items):
     fields = {"id", "type", "source", "year", "month", "duration", "approved",
-              "hosted", "posterPath", "mediaPath", "cloudinary", "youtubeId", "socialUrl"}
+              "hosted", "posterPath", "mediaPath", "cloudinary", "youtubeId", "socialUrl", "alt"}
     published = [{key: value for key, value in item.items() if key in fields}
                  for item in items if item.get("approved") is True]
     return {**manifest, "items": published, "count": len(published)}

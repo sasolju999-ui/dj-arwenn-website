@@ -6,11 +6,36 @@
   const websitePhotos = arwennApprovedPhotos.map(photo => ({
     ...photo, id: 'foto-' + String(photo.n).padStart(2, '0'), type: 'image', collection: 'website'
   }));
-  const state = { items: websitePhotos, shown: 0, pageSize: 24, filtered: [], assetBase: null };
-  const label = item => item.type === 'video' ? 'Video' : 'Fotografija';
-  const titleOf = item => item.name || label(item) + ' #' + item.id;
-  const sourceNames = { reels:'Reels', posts:'Objava', stories:'Story', event:'DJ nastop' };
-  const duration = s => Number.isFinite(s) && s > 0 ? Math.floor(s/60) + ':' + String(s%60).padStart(2,'0') : '';
+  const state = { items: [], shown: 0, pageSize: 24, filtered: [], assetBase: null, current: -1, trigger: null };
+  const dialog = $('media-dialog');
+  const player = $('media-player');
+  const typeFilter = $('type-filter');
+  const previous = $('previous-media');
+  const next = $('next-media');
+  const describe = item => (typeof item.alt === 'string' && item.alt.trim()) || (item.type === 'video'
+    ? 'Video z nastopa DJ Arwenn' : item.name || 'Fotografija z nastopa DJ Arwenn');
+  function duration(seconds) {
+    if (!Number.isFinite(seconds) || seconds <= 0) return '';
+    const total = Math.round(seconds);
+    return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+  }
+  function displayDate(item) {
+    if (typeof item.date === 'string') return item.date.replaceAll('-', '');
+    if (item.month) return String(item.month) + '00';
+    return item.year ? String(item.year) + '0000' : '';
+  }
+  function orderItems(items) {
+    const seen = new Set();
+    const availableIds = new Set(items.map(item => item.id));
+    return items.filter(item => {
+      if (seen.has(item.id) || (item.duplicateOf && item.duplicateOf !== item.id && availableIds.has(item.duplicateOf))) return false;
+      seen.add(item.id);
+      return true;
+    }).sort((a, b) => Number(a.cat === 'portreti') - Number(b.cat === 'portreti') ||
+      displayDate(b).localeCompare(displayDate(a)) ||
+      Number(b.collection === 'event') - Number(a.collection === 'event') ||
+      (a.collection === 'website' && b.collection === 'website' ? a.n - b.n : b.id.localeCompare(a.id)));
+  }
 
   function mediaBase(value) {
     try {
@@ -84,27 +109,41 @@
     player.append(button);
   }
 
-  function card(item) {
+  function card(item, index) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'media-card';
-    button.setAttribute('aria-label', 'Odpri: ' + titleOf(item));
+    button.setAttribute('aria-label', (item.type === 'video' ? 'Odpri video – ' : 'Povečaj fotografijo – ') + describe(item));
     const poster = document.createElement('div'); poster.className = 'poster';
     const imgPath = getPath(item, 'poster');
     if (imgPath) {
-      const img = document.createElement('img'); img.src = imgPath; img.alt = '';
+      const img = document.createElement('img'); img.src = imgPath; img.alt = describe(item);
       img.loading = 'lazy'; img.decoding = 'async';
       img.onerror = () => { img.remove(); const icon = document.createElement('span'); icon.className = 'fallback'; icon.textContent = item.type === 'video' ? '♫' : '▧'; poster.prepend(icon); };
       poster.append(img);
     } else {
       const icon = document.createElement('span'); icon.className = 'fallback'; icon.textContent = item.type === 'video' ? '♫' : '▧'; poster.append(icon);
     }
-    if (item.type === 'video' && (getPath(item,'media') || socialLink(item) || youtubeId(item))) { const play = document.createElement('span'); play.className='play'; play.textContent='▶'; play.setAttribute('aria-hidden','true'); poster.append(play); }
-    const info = document.createElement('div'); info.className='info';
-    const title = document.createElement('strong'); title.textContent = titleOf(item);
-    const sub = document.createElement('small'); sub.textContent = (item.collection === 'website' ? 'DJ Arwenn' : item.year || 'Brez datuma') + (item.duration ? ' · ' + duration(item.duration) : '') + (item.duplicateOf ? ' · dvojnik #' + item.duplicateOf : '');
-    info.append(title,sub); button.append(poster,info);
-    button.addEventListener('click',()=>openItem(item));
+    if (item.type === 'video') {
+      const play = document.createElement('span');
+      play.className = 'play';
+      play.textContent = '▶';
+      play.setAttribute('aria-hidden', 'true');
+      poster.append(play);
+      const time = duration(item.duration);
+      if (time) {
+        const badge = document.createElement('span');
+        badge.className = 'duration';
+        badge.textContent = time;
+        poster.append(badge);
+        button.setAttribute('aria-label', button.getAttribute('aria-label') + ' · ' + time);
+      }
+    }
+    button.append(poster);
+    button.addEventListener('click', () => {
+      state.trigger = button;
+      openItem(index);
+    });
     return button;
   }
   function updateYears() {
@@ -116,34 +155,41 @@
     filter.value=values.some(([value])=>value===selected)?selected:'all';
   }
   function applyFilters() {
-    const type = photosOnly ? 'image' : $('type-filter').value, year = $('year-filter').value;
+    const type = photosOnly ? 'image' : (typeFilter?.value || 'all'), year = $('year-filter').value;
     const collection = $('collection-filter').value;
-    const query = $('query-filter').value.trim().toLowerCase().replace('#','');
     state.filtered = state.items.filter(item => (collection === 'all' || collection === item.collection) &&
       (type === 'all' || type === item.type) &&
-      (year === 'all' || (year === 'unknown' ? !item.year : String(item.year) === year)) &&
-      (!query || item.id.includes(query) || item.name?.toLowerCase().includes(query)));
+      (year === 'all' || (year === 'unknown' ? !item.year : String(item.year) === year)));
+    if (dialog.open) dialog.close();
     state.shown=0; $('gallery-grid').replaceChildren(); addMore();
   }
   function addMore() {
     const subset = state.filtered.slice(state.shown, state.shown + state.pageSize);
     const fragment = document.createDocumentFragment();
-    subset.forEach(item => fragment.appendChild(card(item)));
+    subset.forEach((item, index) => fragment.appendChild(card(item, state.shown + index)));
     $('gallery-grid').append(fragment); state.shown += subset.length;
     $('load-more').hidden = state.shown >= state.filtered.length;
-    $('result-count').textContent = 'Prikazanih ' + state.shown + ' od ' + state.filtered.length + (photosOnly ? ' fotografij' : ' zapisov');
+    const typeLabel = state.filtered.some(item => item.type === 'video')
+      ? (typeFilter?.value === 'video' ? ' videov' : ' utrinkov') : ' fotografij';
+    $('result-count').textContent = 'Prikazanih ' + state.shown + ' od ' + state.filtered.length + typeLabel;
     if (!state.filtered.length) { const p=document.createElement('p');p.textContent='Ni najdenih zapisov.';$('gallery-grid').append(p); }
   }
-  async function openItem(item) {
-    const dlg = $('media-dialog'), player=$('media-player');
-    player.replaceChildren(); $('dialog-title').textContent = titleOf(item);
-    const asset = getPath(item,'media');
+  async function openItem(index) {
+    const item = state.filtered[index];
+    if (!item) return;
+    state.current = index;
+    player.replaceChildren();
+    $('dialog-title').textContent = describe(item);
+    $('dialog-position').textContent = (index + 1) + ' / ' + state.filtered.length;
+    previous.disabled = index === 0;
+    next.disabled = index + 1 === state.filtered.length;
+    if (!dialog.open) dialog.showModal();
+    else if (document.activeElement?.disabled) $('close-dialog').focus();
+    const asset = getPath(item, 'media');
     const social = socialLink(item);
     const youtube = youtubeId(item);
-    $('dialog-note').textContent = item.collection === 'website' ? 'DJ Arwenn' :
-      (item.year || 'Datum ni znan') + ' · ' + (sourceNames[item.source] || 'Instagram') + (item.duration ? ' · ' + duration(item.duration) : '');
-    if (!dlg.open) dlg.showModal();
-    if (item.type === 'video' && item.cloudinary?.delivery !== 'authenticated' && (asset || youtube || social)) {
+    const assetHost = asset ? new URL(asset, document.baseURI).hostname : '';
+    if (item.type === 'video' && assetHost === 'res.cloudinary.com') {
       const waiting = document.createElement('p');
       waiting.textContent = 'Preverjam razpoložljivost videa …';
       waiting.setAttribute('role', 'status');
@@ -155,7 +201,7 @@
         });
         allowed = response.ok && (await response.json()).playbackAllowed === true;
       } catch { /* Playback is paused if the quota service cannot confirm availability. */ }
-      if (!dlg.open || waiting.parentNode !== player) return;
+      if (!dialog.open || waiting.parentNode !== player) return;
       waiting.remove();
       if (!allowed) {
         showMediaError(player, 'Predvajanje videov je začasno izklopljeno.');
@@ -163,7 +209,7 @@
       }
     }
     if (!asset && youtube) {
-      showYouTube(player, youtube, titleOf(item));
+      showYouTube(player, youtube, describe(item));
     } else if (!asset && social) {
       const link = document.createElement('a');
       link.href = social; link.target = '_blank'; link.rel = 'noopener noreferrer';
@@ -177,11 +223,15 @@
     } else if (item.type === 'video') {
       const video=document.createElement('video');video.src=asset;video.controls=true;video.preload='none';video.playsInline=true;
       const poster=getPath(item,'poster');if(poster)video.poster=poster;
-      video.addEventListener('error', () => showMediaError(player, 'Videoposnetka trenutno ni mogoče predvajati.'), { once:true });
+      video.addEventListener('error', () => {
+        if (video.parentNode === player) showMediaError(player, 'Videoposnetka trenutno ni mogoče predvajati.');
+      }, { once:true });
       player.append(video);
     } else {
-      const img=document.createElement('img');img.alt=titleOf(item);
-      img.addEventListener('error', () => showMediaError(player, 'Fotografije trenutno ni mogoče naložiti.'), { once:true });
+      const img=document.createElement('img');img.alt=describe(item);
+      img.addEventListener('error', () => {
+        if (img.parentNode === player) showMediaError(player, 'Fotografije trenutno ni mogoče naložiti.');
+      }, { once:true });
       img.src=asset;player.append(img);
     }
   }
@@ -191,17 +241,34 @@
     note.textContent = message;
     player.replaceChildren(note);
   }
-  function closeDialog() {
-    const dlg=$('media-dialog');dlg.close();$('media-player').replaceChildren();
-  }
   $('collection-filter').addEventListener('change',applyFilters);
-  $('type-filter')?.addEventListener('change',applyFilters);
+  typeFilter?.addEventListener('change',applyFilters);
   $('year-filter').addEventListener('change',applyFilters);
-  $('query-filter').addEventListener('input',applyFilters);
   $('load-more').addEventListener('click',addMore);
-  $('close-dialog').addEventListener('click',closeDialog);
-  $('media-dialog').addEventListener('click',event=>{if(event.target===$('media-dialog'))closeDialog();});
-  $('media-dialog').addEventListener('close',()=>{$('media-player').replaceChildren();});
+  $('close-dialog').addEventListener('click', () => dialog.close());
+  previous.addEventListener('click', () => openItem(state.current - 1));
+  next.addEventListener('click', () => openItem(state.current + 1));
+  dialog.addEventListener('keydown', event => {
+    if (player.contains(event.target) && player.querySelector('video, iframe')) return;
+    const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    openItem(state.current + step);
+  });
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) {
+      const bounds = dialog.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right ||
+          event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+    }
+  });
+  dialog.addEventListener('close', () => {
+    player.replaceChildren();
+    state.current = -1;
+    if (state.trigger?.isConnected) state.trigger.focus();
+    state.trigger = null;
+  });
+  state.items = orderItems(websitePhotos);
   applyFilters();
   fetch('gallery/data/manifest.json').then(response => {if(!response.ok)throw Error('HTTP '+response.status);return response.json();})
     .then(manifest => {
@@ -212,8 +279,8 @@
           /^\d{4}$/.test(item.id) && (photosOnly ? item.type === 'image' : ['video', 'image'].includes(item.type)))
         .filter(item => getPath(item, 'media') || socialLink(item) || youtubeId(item))
         .map(item => ({ ...item, collection: item.source === 'event' ? 'event' : 'archive' }));
-      state.items = [...available.filter(item => item.collection === 'event'), ...websitePhotos,
-        ...available.filter(item => item.collection === 'archive')];
+      state.items = orderItems([...available, ...websitePhotos]);
+      if (typeFilter) typeFilter.parentElement.hidden = !available.some(item => item.type === 'video');
       updateYears();
       $('gallery-notice').textContent = '';
       $('gallery-notice').hidden = true;

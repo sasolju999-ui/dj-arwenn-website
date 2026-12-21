@@ -55,6 +55,8 @@ def prepare_review_images(rows, review, originals, output):
     photos.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(review) as review_zip:
         for row in rows:
+            if originals and row["kind"] == "image":
+                continue
             name = row["id"] + ".webp"
             with review_zip.open(row["thumbnail"]) as source:
                 write_webp(source, posters / name, (480, 480), 80)
@@ -66,6 +68,8 @@ def prepare_review_images(rows, review, originals, output):
                     if row["kind"] == "image" and row["archive"] == name:
                         with archive.open(row["path"]) as source:
                             write_webp(source, photos / (row["id"] + ".webp"), (1600, 1600), 86)
+                        with archive.open(row["path"]) as source:
+                            write_webp(source, posters / (row["id"] + ".webp"), (480, 480), 80)
 
 
 def main():

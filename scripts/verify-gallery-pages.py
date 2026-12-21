@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -53,7 +54,17 @@ def verify(archive, origin):
                     raise ValueError(f"expected {mime}, received {content_type}")
                 if path == "galerija.html" and "noindex" not in response.headers.get("X-Robots-Tag", "").lower():
                     raise ValueError("preview page lacks its noindex header")
-                if fingerprint(response.read()) != expected[path]:
+                content = response.read()
+                if path == "galerija.html":
+                    # Pages can insert its configured Web Analytics beacon at the end of the document.
+                    content = re.sub(
+                        rb"<!-- Cloudflare Pages Analytics --><script defer "
+                        rb"""src=['"]https://static\.cloudflareinsights\.com/beacon\.min\.js['"] """
+                        rb"data-cf-beacon='[^']*'></script><!-- Cloudflare Pages Analytics -->",
+                        b"",
+                        content,
+                    )
+                if fingerprint(content) != expected[path]:
                     raise ValueError("served bytes differ from the approved ZIP")
         except (OSError, ValueError) as error:
             return f"{path}: {error}"
