@@ -146,7 +146,7 @@ async function promotionParts(item, file, stage, original, {encoder='libx264',th
   const scores = duration > PROMOTION_MAX && (duration < 45 || duration > 2 * PROMOTION_MAX)
     ? (await visualScores(file, original.duration, limitDecode)).filter(point=>point.time>=cutStart)
       .map(point=>({...point,time:point.time-cutStart})) : [];
-  const ranges = promotionRanges(duration, scores).map(range=>({...range,start:seconds(range.start+cutStart)}));
+  const ranges = promotionRanges(duration, scores).map((range,index)=>({...range,start:seconds(cutStart>0&&index===0?cutStart:range.start+cutStart)}));
   const logoVideo=logo ? (await probe(logoPath)).video : null;
   const logoHeight=logoVideo ? Math.ceil(logoWidth*logoVideo.height/logoVideo.width/2)*2 : 0;
   const parts = [];
