@@ -55,7 +55,7 @@ async function getUsage(env) {
   try {
     response = await fetch("https://api.cloudinary.com/v1_1/" + cloud + "/usage", {
       headers: { Authorization: "Basic " + btoa(key + ":" + secret), Accept: "application/json" },
-      redirect: "error", signal: AbortSignal.timeout(15000)
+      redirect: "manual", signal: AbortSignal.timeout(15000)
     });
   } catch {
     throw new UsageError("cloudinary_connection");

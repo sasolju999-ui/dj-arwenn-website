@@ -107,6 +107,14 @@
     button.addEventListener('click',()=>openItem(item));
     return button;
   }
+  function updateYears() {
+    const filter=$('year-filter');
+    const selected=filter.value;
+    const years=[...new Set(state.items.map(item => item.year).filter(Number.isInteger))].sort((a,b)=>b-a);
+    const values=[['all','Vsa leta'],...years.map(year=>[String(year),String(year)]),['unknown','Brez datuma']];
+    filter.replaceChildren(...values.map(([value,text])=>new Option(text,value)));
+    filter.value=values.some(([value])=>value===selected)?selected:'all';
+  }
   function applyFilters() {
     const type = photosOnly ? 'image' : $('type-filter').value, year = $('year-filter').value;
     const collection = $('collection-filter').value;
@@ -206,6 +214,7 @@
         .map(item => ({ ...item, collection: item.source === 'event' ? 'event' : 'archive' }));
       state.items = [...available.filter(item => item.collection === 'event'), ...websitePhotos,
         ...available.filter(item => item.collection === 'archive')];
+      updateYears();
       $('gallery-notice').textContent = '';
       $('gallery-notice').hidden = true;
       applyFilters();

@@ -66,13 +66,14 @@ test("hourly check records one threshold notice and fails closed when provider r
     transaction: fn => fn(storage)
   };
   let providerCalls = 0;
-  let providerUnavailable = false;
+  let providerStatus = 200;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url === "https://api.cloudinary.com/v1_1/example/usage") {
       providerCalls++;
       assert.equal(options.headers.Authorization, "Basic " + btoa("test-key:test-secret"));
-      assert.equal(options.redirect, "error");
-      if (providerUnavailable) return Response.json({}, { status: 503 });
+      assert.equal(options.redirect, "manual");
+      if (providerStatus === 302) return Response.redirect("https://example.test/other",302);
+      if (providerStatus !== 200) return Response.json({}, { status: providerStatus });
       return Response.json({
         plan: "Free", credits: { usage: 18, limit: 25 }, storage: { usage: 123 },
         bandwidth: { usage: 456 }, transformations: { usage: 0 }
@@ -96,7 +97,7 @@ test("hourly check records one threshold notice and fails closed when provider r
   assert.deepEqual((await admin()).sample.breakdown, { storage: 123, bandwidth: 456, transformations: 0 });
   assert.equal((await admin()).pendingNotices, 1);
 
-  providerUnavailable = true;
+  providerStatus = 503;
   const failed = await check();
   assert.equal(failed.status, 503);
   assert.deepEqual(await failed.json(), { ok: false, failure: "cloudinary_http_503" });
@@ -105,7 +106,11 @@ test("hourly check records one threshold notice and fails closed when provider r
   assert.deepEqual(await status(), { playbackAllowed: false });
   assert.equal((await admin()).uploadsAllowed, false);
   assert.equal((await admin()).playbackAllowed, false);
-  providerUnavailable = false;
+  providerStatus = 302;
+  assert.equal((await check()).status, 503);
+  assert.equal((await admin()).failure, "cloudinary_http_302");
+  assert.deepEqual(await status(), { playbackAllowed: false });
+  providerStatus = 200;
   assert.equal((await check()).status, 200);
   assert.equal((await admin()).failure, null);
 });
