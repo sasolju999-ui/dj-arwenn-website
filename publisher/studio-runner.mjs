@@ -108,23 +108,37 @@ export async function processJob(job,request,encoding) {
     const video=job.source.mime.startsWith('video/');
     const summary=await inspectMedia(input,video,encoding?.limitDecode);
     const outputs=[];
+    const recipe=job.recipe;
+    const variants=recipe?.logo==='both'||(recipe?.logo==='auto'&&recipe.purpose==='story-reel')
+      ? [false,true] : [recipe?recipe.logo==='with'||(recipe.logo==='auto'&&['reel','promotion'].includes(recipe.purpose)):video];
     if(job.mode==='render'&&video){
+      const cutStart=recipe?.cutStart??0;
+      if(!Number.isFinite(cutStart)||cutStart<0||summary.duration-cutStart<3) throw Error('Rez mora pustiti vsaj tri sekunde posnetka.');
       const probeFile=path.join(root,'intake.json');
       await writeFile(probeFile,JSON.stringify({version:1,mode:'review-candidates',eventId:'studio-'+job.id,
         caption:'Zasebna montaža za pregled',assets:[{id:job.id,file:item,sha256:job.source.sha256,audioAllowed:job.audioAllowed===true}]}));
-      const out=path.join(root,'result');
-      await prepareControlCenter(probeFile,originals,out,encoding);
-      const plan=JSON.parse(await readFile(path.join(out,'plan.json'),'utf8'));
-      const parts=plan.stories[0]?.parts??[];
-      if(parts.length!==(summary.duration>=45?2:1)) throw Error('Publisher ni potrdil vseh zahtevanih odsekov.');
-      for(const part of parts){
-        if(!/^promotions\/[a-f0-9-]+\.mp4$/.test(part.path)) throw Error('Neveljaven rezultat Publisherja.');
-        outputs.push({file:path.join(out,part.path),format:'mp4'});
+      for(const [index,logo] of variants.entries()) {
+        const out=path.join(root,'result-'+index);
+        await prepareControlCenter(probeFile,originals,out,{...encoding,cutStart,logo});
+        const plan=JSON.parse(await readFile(path.join(out,'plan.json'),'utf8'));
+        const parts=plan.stories[0]?.parts??[];
+        if(parts.length!==(summary.duration-cutStart>=45?2:1)) throw Error('Publisher ni potrdil vseh zahtevanih odsekov.');
+        for(const part of parts){
+          if(!/^promotions\/[a-f0-9-]+\.mp4$/.test(part.path)) throw Error('Neveljaven rezultat Publisherja.');
+          outputs.push({file:path.join(out,part.path),format:'mp4',audioVerified:part.audio,logo:part.logo});
+        }
       }
     } else if(job.mode==='render'){
       const photo=path.join(root,'review.jpg');
       await preparePhoto(input,photo,encoding?.limitDecode);
-      outputs.push({file:photo,format:'jpg'});
+      for(const logo of variants) {
+        const destination=path.join(root,'review-logo.jpg');
+        if(logo) await run(ffmpeg,['-nostdin','-v','error','-i',photo,'-i',
+          fileURLToPath(new URL('../assets/dj-arwenn-logo-transparent.png',import.meta.url)),
+          '-filter_complex_threads','1','-filter_complex','[1:v][0:v]scale2ref=w=main_w*0.13:h=ow/mdar[mark][base];[base][mark]overlay=(W-w)/2:H-h-max(16\\,H*0.06)',
+          '-frames:v','1','-map_metadata','-1','-q:v','2','-threads','1',destination],{windowsHide:true,timeout:90_000});
+        outputs.push({file:logo?destination:photo,format:'jpg',logo:logo?'photo':'none'});
+      }
     }
     progress=70;
     await signal('progress',{progress});
@@ -134,7 +148,8 @@ export async function processJob(job,request,encoding) {
       await request('PUT',job,{part:index+1,body:createReadStream(output.file),headers:{
         'Content-Length':String(size),'X-Arwenn-Output-Bytes':String(size),'X-SHA256':await hash(output.file),'X-Format':output.format,
         'X-Duration':String(output.format==='mp4'?meta.duration:0),'X-Width':String(meta.width),'X-Height':String(meta.height),
-        'X-Video-Codec':meta.codec,'X-Audio-Codec':meta.audioCodec??''
+        'X-Video-Codec':meta.codec,'X-Audio-Codec':meta.audioCodec??'',
+        'X-Arwenn-Audio-Verified':output.audioVerified?'1':'0','X-Arwenn-Logo':output.logo??'none'
       }});
       progress=75+Math.floor((index+1)*20/outputs.length);
       await signal('progress',{progress});
@@ -207,7 +222,7 @@ async function main() {
         continue;
       }
       waiting=false;
-      const response=await request('POST',null,{headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'claim'})});
+      const response=await request('POST',null,{headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'claim',recipeVersion:1})});
       const {job}=await response.json();
       if(job) {
         const start=performance.now();

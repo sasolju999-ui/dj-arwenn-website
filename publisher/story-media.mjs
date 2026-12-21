@@ -63,7 +63,7 @@ async function visualScores(file, duration, limitDecode) {
 async function probe(file) {
   const { stdout } = await run(ffprobe, [
     '-v', 'error', '-show_entries',
-    'format=duration:stream=codec_name,codec_type,width,height,pix_fmt,field_order,avg_frame_rate,sample_rate,channels',
+    'format=duration:stream=codec_name,codec_type,width,height,pix_fmt,field_order,avg_frame_rate,sample_rate,channels,start_time,duration',
     '-of', 'json', file
   ], { windowsHide: true });
   const result = JSON.parse(stdout);
@@ -93,12 +93,62 @@ export async function testNvenc() {
   } catch { return false; }
 }
 
-async function promotionParts(item, file, stage, original, {encoder='libx264',threads=4,filterThreads=2,limitDecode=false,onEncode,waitForGpu,allowCpuFallback=true}={}) {
-  const logo = new URL('../assets/dj-arwenn-logo-transparent.png', import.meta.url);
-  const logoPath = fileURLToPath(logo);
-  const scores = original.duration > PROMOTION_MAX && (original.duration < 45 || original.duration > 2 * PROMOTION_MAX)
-    ? await visualScores(file, original.duration, limitDecode) : [];
-  const ranges = promotionRanges(original.duration, scores);
+
+export async function verifyOriginalAudio(file, media) {
+  const {audio,video}=media;
+  const [audioStart,videoStart,audioLength,videoLength]=
+    [audio?.start_time,video?.start_time,audio?.duration,video?.duration].map(Number);
+  if (!audio || ![audioStart,videoStart,audioLength,videoLength].every(Number.isFinite) ||
+      Math.abs(audioStart-videoStart)>.25 || Math.abs(audioStart+audioLength-videoStart-videoLength)>.4) {
+    throw Error('Izvoz nima časovno usklajene izvirne zvočne sledi.');
+  }
+  const {stderr}=await run(ffmpeg,['-nostdin','-xerror','-v','info','-i',file,
+    '-map','0:a:0','-vn','-af','volumedetect','-f','null','-'],{windowsHide:true,timeout:90_000});
+  const peak=stderr.match(/max_volume:\s*(-?[0-9.]+) dB/);
+  if(!peak||Number(peak[1])<=-85) throw Error('Izvirna zvočna sled v izvozu je neslišna.');
+}
+
+const reelCanvas='scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1';
+const safeBottom=1480;
+const logoWidth=220;
+
+async function bottomBar(file,start,length,limitDecode) {
+  const width=72,height=128,frameBytes=width*height;
+  const {stdout}=await run(ffmpeg,['-nostdin','-v','error','-ss',String(start),
+    ...(limitDecode?['-threads','1','-filter_threads','1']:[]),'-i',file,'-t',String(length),
+    '-an','-vf','fps='+Math.min(1,6/length)+','+reelCanvas+',scale='+width+':'+height+',format=gray',
+    '-frames:v','6','-threads','1','-f','rawvideo','pipe:1'],
+  {encoding:'buffer',windowsHide:true,timeout:90_000});
+  const depths=[];
+  for(let offset=0;offset+frameBytes<=stdout.length;offset+=frameBytes) {
+    let brightRows=0,depth=0;
+    for(let row=height-1;row>=0;row--) {
+      const strip=stdout.subarray(offset+row*width+6,offset+(row+1)*width-6);
+      if(strip.filter(level=>level>22).length>3) brightRows++;
+      else if(brightRows===0) depth++;
+    }
+    if(brightRows>=height/5) depths.push(depth*1920/height);
+  }
+  return depths.length>=3 ? Math.min(...depths) : 0;
+}
+
+export function logoPlacement(barDepth, logoHeight) {
+  const top=1920-barDepth;
+  return safeBottom-top>=logoHeight+24
+    ? Math.round((top+safeBottom-logoHeight)/2)
+    : safeBottom-logoHeight;
+}
+
+async function promotionParts(item, file, stage, original, {encoder='libx264',threads=4,filterThreads=2,limitDecode=false,onEncode,waitForGpu,allowCpuFallback=true,cutStart=0,logo=true}={}) {
+  const logoUrl = new URL('../assets/dj-arwenn-logo-transparent.png', import.meta.url);
+  const logoPath = fileURLToPath(logoUrl);
+  const duration=original.duration-cutStart;
+  const scores = duration > PROMOTION_MAX && (duration < 45 || duration > 2 * PROMOTION_MAX)
+    ? (await visualScores(file, original.duration, limitDecode)).filter(point=>point.time>=cutStart)
+      .map(point=>({...point,time:point.time-cutStart})) : [];
+  const ranges = promotionRanges(duration, scores).map(range=>({...range,start:seconds(range.start+cutStart)}));
+  const logoVideo=logo ? (await probe(logoPath)).video : null;
+  const logoHeight=logoVideo ? Math.ceil(logoWidth*logoVideo.height/logoVideo.width/2)*2 : 0;
   const parts = [];
   for (const [index, range] of ranges.entries()) {
     const name = item.id + '-' + String(index + 1).padStart(2, '0') + '.mp4';
@@ -108,11 +158,14 @@ async function promotionParts(item, file, stage, original, {encoder='libx264',th
       audio.channels <= 2 && range.start === 0 && range.length === original.duration && range.length < PROMOTION_MAX - .15;
     // Leave room for frame and AAC container rounding at the published cap.
     const limit = Math.min(range.length, PROMOTION_MAX - .06);
-    const args = ['-nostdin', '-v', 'error', '-ss', String(range.start), ...(limitDecode?['-threads','1']:[]), '-i', file, '-i', logoPath,
-      '-t', String(limit), '-filter_complex_threads', String(filterThreads),
-      '-filter_complex',
-      '[0:v]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1[base];' +
-      '[1:v]scale=294:-2[logo];[base][logo]overlay=(W-w)/2:H-h-440[out]',
+    const barDepth=logo ? await bottomBar(file,range.start,limit,limitDecode) : 0;
+    const overlayY=logoPlacement(barDepth,logoHeight);
+    const filters = logo
+      ? '[0:v]'+reelCanvas+'[base];[1:v]scale='+logoWidth+':-2[logo];[base][logo]overlay=(W-w)/2:'+overlayY+'[out]'
+      : '[0:v]'+reelCanvas+'[out]';
+    const args = ['-nostdin', '-v', 'error', '-ss', String(range.start), ...(limitDecode?['-threads','1']:[]), '-i', file,
+      ...(logo?['-i',logoPath]:[]), '-t', String(limit), '-filter_complex_threads', String(filterThreads),
+      '-filter_complex', filters,
       '-map', '[out]', ...(audio ? ['-map', '0:a:0'] : ['-an']),
       '-maxrate', '10M', '-bufsize', '20M',
       '-pix_fmt', 'yuv420p', '-r', '30', '-g', '60', '-flags', '+cgop',
@@ -153,7 +206,9 @@ async function promotionParts(item, file, stage, original, {encoder='libx264',th
         Math.abs(output.duration - range.length) > .15 || output.bytes > MAX_VIDEO_BYTES) {
       throw Error('Incompatible promotion segment for ' + item.id);
     }
-    parts.push({ path: 'promotions/' + name, start: range.start, length: output.duration, audio: Boolean(output.audio) });
+    if (audio) await verifyOriginalAudio(destination,output);
+    parts.push({path:'promotions/'+name,start:range.start,length:output.duration,audio:Boolean(output.audio),
+      logo:logo ? (overlayY>1920-barDepth?'bottom-bar':'safe-area') : 'none'});
   }
   return parts;
 }
