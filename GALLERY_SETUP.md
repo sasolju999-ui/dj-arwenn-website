@@ -170,13 +170,14 @@ node --test integrations/gallery-quota/worker.test.mjs
 
 ## Git build za Cloudflare Pages
 
-Git build sestavi celotno stran skupaj z odobrenimi fotografijami.
-Nastavi ukaz `sh scripts/build-pages-from-git.sh` in izhodno mapo
+Ukaz za gradnjo je `sh scripts/build-pages-from-git.sh`, izhodna mapa pa
 `dist/pages`. Obstoječa povezava `DJ_ARWENN_ORIGIN` ostane potrebna
-za rezervacije in druge dinamične poti.
+za rezervacije in druge dinamične poti. Celotna domača stran in galerija
+se strežeta iz statičnih datotek gradnje.
 
-V okolje za gradnjo vnesi `PAGES_RELEASE_BUNDLE_URL` z zasebno dostopno
-povezavo HTTPS do odobrenega ZIP-a in `PAGES_RELEASE_BUNDLE_SHA256` s
-kontrolno vsoto istega ZIP-a. Povezava mora neposredno vrniti datoteko.
-Potekla povezava, spremenjena kontrolna vsota ali nepopolna galerija ustavi
-gradnjo. ZIP in zasebna povezava sodita izven repozitorija.
+Vir gradnje je ista revizija Git, ki vsebuje odobrene spletne kopije
+32 arhivskih fotografij. Gradnja preveri vseh 64 poti in kontrolnih vsot v
+`gallery/data/approved-photos.sha256`. Ob manjkajoči ali spremenjeni kopiji
+se ustavi. V različico dodaj samo potrjene spletne izpeljanke. Izvirniki,
+zasebni manifesti, neodobreni izdelki, ZIP in prijavni podatki ostanejo zunaj
+javnega repozitorija. Nastavitev produkcijske gradnje sledi potrditvi PR-ja.
