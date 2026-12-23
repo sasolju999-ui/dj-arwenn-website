@@ -9,6 +9,44 @@
  * No redirects, private secrets, second D1 database or duplicate booking
  * logic. Keep the old Worker alive until end-to-end testing is complete.
  */
+const galleryTypes = new Map([
+  ["/", /^text\/html\b/i],
+  ["/zasebnost", /^text\/html\b/i],
+  ["/zasebnost.html", /^text\/html\b/i],
+  ["/styles.css", /^text\/css\b/i],
+  ["/premium.css", /^text\/css\b/i],
+  ["/app.js", /^(?:application|text)\/javascript\b/i],
+  ["/availability.js", /^(?:application|text)\/javascript\b/i],
+  ["/gallery.js", /^(?:application|text)\/javascript\b/i],
+  ["/assets/favicon.svg", /^image\/svg\+xml\b/i],
+  ["/assets/dj-arwenn-portret.webp", /^image\/webp\b/i],
+  ["/assets/dj-arwenn-logo-transparent.png", /^image\/png\b/i],
+  ["/assets/dj-arwenn-story-approved.png", /^image\/png\b/i],
+  ["/galerija", /^text\/html\b/i],
+  ["/galerija.html", /^text\/html\b/i],
+  ["/gallery/gallery.css", /^text\/css\b/i],
+  ["/gallery/gallery.js", /^(?:application|text)\/javascript\b/i],
+  ["/gallery/approved-photos.js", /^(?:application|text)\/javascript\b/i],
+  ["/gallery/data/manifest.json", /^application\/json\b/i],
+]);
+
+function galleryType(path) {
+  return galleryTypes.get(path) ??
+    (/^\/(?:gallery\/(?:media|posters)\/\d{4}|assets\/gallery\/\d{2}(?:-thumb)?)\.webp$/.test(path) ? /^image\/webp\b/i : null);
+}
+
+function siteResponse(request, response) {
+  if (new URL(request.url).hostname === "djarwenn.pages.dev") return response;
+  const headers = new Headers(response.headers);
+  headers.set("X-Robots-Tag", "noindex, nofollow");
+  headers.set("Cache-Control", "no-store");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
 export default {
   async fetch(request, env) {
     // Serve public SEO resources on the canonical Pages host without
@@ -57,6 +95,19 @@ export default {
         }
       });
     }
+    const expectedType = galleryType(url.pathname);
+    const completeHome = url.pathname !== "/" || (request.method === "GET" || request.method === "HEAD") &&
+      env.ASSETS && (await env.ASSETS.fetch(new Request(new URL("/gallery/data/manifest.json", url), { method: "HEAD" })))
+        .headers.get("Content-Type")?.startsWith("application/json");
+    if (completeHome && expectedType && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) {
+      // Pages' asset binding expects the pretty path for an HTML file.
+      const assetUrl = new URL(url);
+      if (assetUrl.pathname === "/galerija.html" || assetUrl.pathname === "/zasebnost.html") assetUrl.pathname = assetUrl.pathname.slice(0, -5);
+      const asset = await env.ASSETS.fetch(new Request(assetUrl, request));
+      if ((asset.ok && expectedType.test(asset.headers.get("Content-Type") || "")) || asset.status === 304) {
+        return siteResponse(request, asset);
+      }
+    }
     if (!env.DJ_ARWENN_ORIGIN || typeof env.DJ_ARWENN_ORIGIN.fetch !== "function") {
       return new Response("DJ Arwenn short website is not connected yet.", {
         status: 503,
@@ -75,14 +126,6 @@ export default {
     // The primary Pages hostname has passed live form and Turnstile testing
     // and now has matching canonical URLs and sitemap. Allow indexing only
     // there; unique deployment and preview hostnames must remain noindex.
-    if (new URL(request.url).hostname === "djarwenn.pages.dev") return response;
-    const headers = new Headers(response.headers);
-    headers.set("X-Robots-Tag", "noindex, nofollow");
-    headers.set("Cache-Control", "no-store");
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers
-    });
+    return siteResponse(request, response);
   }
 };
