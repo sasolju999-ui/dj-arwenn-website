@@ -52,12 +52,23 @@ async function getUsage(env) {
   const { CLOUDINARY_API_KEY: key, CLOUDINARY_API_SECRET: secret } = env;
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(cloud ?? "") || !key || !secret) throw new UsageError("configuration");
   let response;
+  const startedAt = Date.now();
+  let phase = "encode_auth";
+  let signal;
   try {
+    const authorization = "Basic " + btoa(key + ":" + secret);
+    phase = "create_timeout";
+    signal = AbortSignal.timeout(15000);
+    phase = "fetch";
     response = await fetch("https://api.cloudinary.com/v1_1/" + cloud + "/usage", {
-      headers: { Authorization: "Basic " + btoa(key + ":" + secret), Accept: "application/json" },
-      redirect: "manual", signal: AbortSignal.timeout(15000)
+      headers: { Authorization: authorization, Accept: "application/json" },
+      redirect: "manual", signal
     });
-  } catch {
+  } catch (error) {
+    const name = error?.name;
+    const known = ["TypeError", "RangeError", "InvalidCharacterError", "TimeoutError", "AbortError", "NetworkError"];
+    const kind = signal?.aborted ? "RequestAborted" : known.includes(name) ? name : "Other";
+    console.warn({ event: "gallery_quota_connection_failure", phase, kind, elapsedMs: Math.max(0, Date.now() - startedAt) });
     throw new UsageError("cloudinary_connection");
   }
   if (!response.ok) throw new UsageError("cloudinary_http_" + response.status);
